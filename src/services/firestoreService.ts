@@ -13,11 +13,12 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { DEFAULT_COMPANIES, DEFAULT_MECHANICS } from '../data/catalogDefaults';
+import { DEFAULT_BASE_ITEMS, DEFAULT_COMPANIES, DEFAULT_MECHANICS } from '../data/catalogDefaults';
 import {
   ApprovalStatus,
   AuditAction,
   AuditLog,
+  BaseItem,
   CompanyItem,
   FIELD_LIMITS,
   HandoverRecord,
@@ -94,6 +95,25 @@ export async function fetchMechanics(): Promise<MechanicItem[]> {
   }
 }
 
+export async function fetchBases(): Promise<BaseItem[]> {
+  const path = 'bases';
+  try {
+    const q = query(
+      collection(db, path),
+      where('active', 'in', [true, false]),
+      limit(100)
+    );
+    const snap = await getDocs(q);
+    if (snap.empty) {
+      return DEFAULT_BASE_ITEMS.map((b) => ({ ...b }));
+    }
+    const items = snap.docs.map((d) => ({ ...(d.data() as Omit<BaseItem, 'id'>), id: d.id }));
+    return items.sort((a, b) => a.code.localeCompare(b.code));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
 export async function seedDefaultCatalogsIfAdmin(adminUid: string): Promise<void> {
   try {
     const compSnap = await getDocs(
@@ -133,8 +153,26 @@ export async function seedDefaultCatalogsIfAdmin(adminUid: string): Promise<void
       }
       await batch.commit();
     }
+
+    const baseSnap = await getDocs(
+      query(collection(db, 'bases'), where('active', 'in', [true, false]), limit(1))
+    );
+    if (baseSnap.empty) {
+      const batch = writeBatch(db);
+      for (const b of DEFAULT_BASE_ITEMS) {
+        batch.set(doc(db, 'bases', b.id), {
+          code: b.code,
+          name: b.name,
+          active: b.active,
+          createdByUid: adminUid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, 'companies / mechanics');
+    handleFirestoreError(error, OperationType.WRITE, 'companies / mechanics / bases');
   }
 }
 
@@ -201,6 +239,50 @@ export async function saveMechanicItem(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function saveBaseItem(
+  item: { id?: string; code: string; name: string; active: boolean },
+  adminUid: string
+): Promise<void> {
+  const cleanCode = sanitizeString(item.code.toUpperCase(), 20);
+  if (cleanCode.length < 2) {
+    throw new Error('O código da base deve ter pelo menos 2 caracteres.');
+  }
+  const docId = item.id || generateDocId('base');
+  const path = `bases/${docId}`;
+  try {
+    const ref = doc(db, 'bases', docId);
+    const existing = item.id ? await getDoc(ref) : null;
+    if (existing && existing.exists()) {
+      await updateDoc(ref, {
+        code: cleanCode,
+        name: sanitizeString(item.name, 80),
+        active: item.active,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        code: cleanCode,
+        name: sanitizeString(item.name, 80),
+        active: item.active,
+        createdByUid: adminUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteBaseItem(baseId: string): Promise<void> {
+  const path = `bases/${baseId}`;
+  try {
+    await deleteDoc(doc(db, 'bases', baseId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 

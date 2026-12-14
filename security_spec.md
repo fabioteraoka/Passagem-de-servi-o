@@ -1,7 +1,7 @@
 # Security Specification & TDD Plan — Passagem de Serviço IMPACTO MNT
 
 ## 1. Data Invariants
-1. **Identity Integrity**: Every created `handovers`, `companies`, `mechanics`, and `auditLogs` document must have `createdByUid` or `actorUid` strictly equal to `request.auth.uid`, with `request.auth.token.email_verified == true`.
+1. **Identity Integrity**: Every created `handovers`, `companies`, `mechanics`, `bases`, and `auditLogs` document must have `createdByUid` or `actorUid` strictly equal to `request.auth.uid`, with `request.auth.token.email_verified == true`.
 2. **Privilege Escalation Prevention**: A standard user creating `users/{userId}` can only self-assign `role == "mecanico"` and `active == true` (unless `request.auth.token.email == "fteraoka.impacto@gmail.com"` with `email_verified == true`, who is bootstrapped as `"admin"`). Only an active `"admin"` can change `role` or `active` on any user profile.
 3. **PII Isolation**: User email addresses are stored exclusively in `/users/{userId}/private/{infoId}` and `/pendingInvites/{inviteId}`, readable only by the document owner or an active admin.
 4. **Approval Terminal Locking**: A newly created handover must have `approvalStatus == "PENDENTE"`. Only an active `"aprovador"` or `"admin"` can transition `approvalStatus` to `"APROVADO"` or `"REJEITADO"`. Once `"APROVADO"`, the creator cannot edit or delete the handover.

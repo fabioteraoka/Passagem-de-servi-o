@@ -2,11 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Check, Copy, Plus, Save, Trash2, X } from 'lucide-react';
 import {
   CHECK_TASKS,
-  DEFAULT_BASES,
   DEFAULT_CHECK_TYPES,
   SERVICE_STAGE_LABELS,
 } from '../data/catalogDefaults';
 import {
+  BaseItem,
   CompanyItem,
   FIELD_LIMITS,
   HandoverRecord,
@@ -32,6 +32,7 @@ interface HandoverFormViewProps {
   isPublicMode?: boolean;
   companies: CompanyItem[];
   mechanics: MechanicItem[];
+  bases: BaseItem[];
   existingHandovers: HandoverRecord[];
   editingRecord: HandoverRecord | null;
   continuationTemplate: Partial<HandoverDraft> | null;
@@ -52,6 +53,7 @@ export function HandoverFormView({
   isPublicMode = false,
   companies,
   mechanics,
+  bases,
   existingHandovers,
   editingRecord,
   continuationTemplate,
@@ -60,6 +62,7 @@ export function HandoverFormView({
 }: HandoverFormViewProps) {
   const activeCompanies = useMemo(() => companies.filter((c) => c.active), [companies]);
   const activeMechanics = useMemo(() => mechanics.filter((m) => m.active), [mechanics]);
+  const activeBases = useMemo(() => bases.filter((b) => b.active), [bases]);
 
   const initialDraft = useMemo((): HandoverDraft => {
     if (editingRecord) {
@@ -123,8 +126,14 @@ export function HandoverFormView({
         )
       : undefined;
 
+    const preferredBase = continuationTemplate?.base || currentUser?.base;
+    const defaultBase =
+      (preferredBase && activeBases.some((b) => b.code === preferredBase)
+        ? preferredBase
+        : activeBases[0]?.code) || 'GRU';
+
     return {
-      base: continuationTemplate?.base || currentUser?.base || 'GRU',
+      base: defaultBase,
       empresa: continuationTemplate?.empresa || activeCompanies[0]?.name || '',
       matricula: continuationTemplate?.matricula || '',
       data: getTodayDateString(),
@@ -175,7 +184,7 @@ export function HandoverFormView({
           : [activeMechanics[0]?.codImp || currentUser.codImp || '-']
         : [''],
     };
-  }, [editingRecord, continuationTemplate, currentUser, activeCompanies, activeMechanics]);
+  }, [editingRecord, continuationTemplate, currentUser, activeCompanies, activeMechanics, activeBases]);
 
   const [draft, setDraft] = useState<HandoverDraft>(initialDraft);
   const [saving, setSaving] = useState(false);
@@ -359,20 +368,21 @@ export function HandoverFormView({
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1.5">Base *</label>
-            <input
-              list="bases-list"
+            <select
               value={draft.base}
               onChange={(e) => updateField('base', e.target.value.toUpperCase())}
-              maxLength={FIELD_LIMITS.baseMax}
-              placeholder="GRU"
               className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white uppercase font-mono focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
               required
-            />
-            <datalist id="bases-list">
-              {DEFAULT_BASES.map((b) => (
-                <option key={b} value={b} />
+            >
+              {draft.base && !activeBases.some((b) => b.code === draft.base) && (
+                <option value={draft.base}>{draft.base}</option>
+              )}
+              {activeBases.map((b) => (
+                <option key={b.id} value={b.code}>
+                  {b.code}{b.name ? ` — ${b.name}` : ''}
+                </option>
               ))}
-            </datalist>
+            </select>
           </div>
 
           <div className="sm:col-span-2 lg:col-span-1">

@@ -136,6 +136,17 @@ service cloud.firestore {
         && d.updatedAt is timestamp;
     }
 
+    function isValidBase(d) {
+      return d.keys().hasAll(['code', 'name', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['code', 'name', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.code is string && d.code.size() >= 2 && d.code.size() <= 20
+        && d.name is string && d.name.size() <= 80
+        && d.active is bool
+        && d.createdByUid is string && d.createdByUid.size() >= 1 && d.createdByUid.size() <= 128
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
     function isValidTaskStatus(val) {
       return val in ['OK', 'PEND', 'N/A'];
     }
@@ -370,6 +381,25 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(mechanicId) && isAdmin();
+    }
+
+    // 4b. Bases Catalog
+    match /bases/{baseId} {
+      allow get: if isValidId(baseId) && isActiveUser();
+      allow list: if isActiveUser() && existing().active in [true, false];
+      allow create: if isValidId(baseId)
+        && isAdmin()
+        && isValidBase(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(baseId)
+        && isAdmin()
+        && isValidBase(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(baseId) && isAdmin();
     }
 
     // 5. Handovers (Passagem de Serviço)

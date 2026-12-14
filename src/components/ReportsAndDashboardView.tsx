@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { AlertTriangle, Download, FileSpreadsheet, FileText } from 'lucide-react';
 import { SERVICE_STAGE_LABELS } from '../data/catalogDefaults';
-import { CompanyItem, HandoverRecord, UserProfile } from '../types/handover';
+import { BaseItem, CompanyItem, HandoverRecord, UserProfile } from '../types/handover';
 import {
   buildCompanyBillingSummaries,
   buildMechanicDailyRows,
@@ -17,6 +17,7 @@ interface ReportsAndDashboardViewProps {
   currentUser: UserProfile;
   handovers: HandoverRecord[];
   companies: CompanyItem[];
+  bases: BaseItem[];
   onGoToApproval: () => void;
 }
 
@@ -29,6 +30,7 @@ export function ReportsAndDashboardView({
   currentUser,
   handovers,
   companies,
+  bases,
   onGoToApproval,
 }: ReportsAndDashboardViewProps) {
   const [dateFrom, setDateFrom] = useState('');
@@ -41,8 +43,14 @@ export function ReportsAndDashboardView({
   const [mechanicFilterKey, setMechanicFilterKey] = useState('TODOS');
 
   const uniqueBases = useMemo(
-    () => Array.from(new Set(handovers.map((h) => h.base).filter(Boolean))).sort(),
-    [handovers]
+    () =>
+      Array.from(
+        new Set([
+          ...bases.filter((b) => b.active).map((b) => b.code),
+          ...handovers.map((h) => h.base).filter(Boolean),
+        ])
+      ).sort(),
+    [bases, handovers]
   );
 
   const periodRecords = useMemo(() => {

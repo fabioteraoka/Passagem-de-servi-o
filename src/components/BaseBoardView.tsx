@@ -13,6 +13,7 @@ import {
 import { SERVICE_STAGE_LABELS } from '../data/catalogDefaults';
 import {
   ApprovalStatus,
+  BaseItem,
   CompanyItem,
   HandoverRecord,
   ServiceStage,
@@ -24,6 +25,7 @@ interface BaseBoardViewProps {
   currentUser: UserProfile;
   handovers: HandoverRecord[];
   companies: CompanyItem[];
+  bases: BaseItem[];
   loading: boolean;
   onCreateNew: () => void;
   onContinueFrom: (template: Partial<HandoverDraft>) => void;
@@ -36,6 +38,7 @@ export function BaseBoardView({
   currentUser,
   handovers,
   companies,
+  bases,
   loading,
   onCreateNew,
   onContinueFrom,
@@ -51,9 +54,12 @@ export function BaseBoardView({
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const uniqueBases = useMemo(() => {
-    const set = new Set(handovers.map((h) => h.base).filter(Boolean));
+    const set = new Set([
+      ...bases.filter((b) => b.active).map((b) => b.code),
+      ...handovers.map((h) => h.base).filter(Boolean),
+    ]);
     return Array.from(set).sort();
-  }, [handovers]);
+  }, [bases, handovers]);
 
   const filtered = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();

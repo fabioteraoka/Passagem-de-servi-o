@@ -54,6 +54,16 @@ export interface MechanicItem {
   updatedAt?: unknown;
 }
 
+export interface BaseItem {
+  id: string;
+  code: string;
+  name: string;
+  active: boolean;
+  createdByUid?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface HandoverRecord {
   id: string;
   createdByUid: string;

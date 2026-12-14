@@ -1,9 +1,10 @@
-import React, { useEffect, useState } from 'react';
-import { Building2, Plus, Save, Shield, Users, Wrench } from 'lucide-react';
-import { DEFAULT_BASES } from '../data/catalogDefaults';
-import { CompanyItem, MechanicItem, UserProfile, UserRole } from '../types/handover';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Building2, MapPin, Plus, Save, Shield, Trash2, Users, Wrench } from 'lucide-react';
+import { BaseItem, CompanyItem, MechanicItem, UserProfile, UserRole } from '../types/handover';
 import {
+  deleteBaseItem,
   fetchAllUsersForAdmin,
+  saveBaseItem,
   saveCompanyItem,
   saveMechanicItem,
   seedDefaultCatalogsIfAdmin,
@@ -15,6 +16,7 @@ interface AdminManagementViewProps {
   currentUser: UserProfile;
   companies: CompanyItem[];
   mechanics: MechanicItem[];
+  bases: BaseItem[];
   onCatalogUpdated: () => Promise<void>;
   onProfileUpdated: () => Promise<void>;
   onNotify: (msg: string) => void;
@@ -24,14 +26,17 @@ export function AdminManagementView({
   currentUser,
   companies,
   mechanics,
+  bases,
   onCatalogUpdated,
   onProfileUpdated,
   onNotify,
 }: AdminManagementViewProps) {
   const isAdmin = currentUser.role === 'admin';
-  const [subTab, setSubTab] = useState<'PERFIL' | 'USUARIOS' | 'EMPRESAS' | 'MECANICOS'>(
+  const [subTab, setSubTab] = useState<'PERFIL' | 'USUARIOS' | 'EMPRESAS' | 'MECANICOS' | 'BASES'>(
     isAdmin ? 'USUARIOS' : 'PERFIL'
   );
+
+  const activeBases = useMemo(() => bases.filter((b) => b.active), [bases]);
 
   // Own Profile state
   const [myName, setMyName] = useState(currentUser.displayName);
@@ -51,7 +56,12 @@ export function AdminManagementView({
   // New Mechanic form
   const [mecName, setMecName] = useState('');
   const [mecCodImp, setMecCodImp] = useState('');
-  const [mecBase, setMecBase] = useState('GRU');
+  const [mecBase, setMecBase] = useState(() => activeBases[0]?.code || 'GRU');
+
+  // New Base form
+  const [baseCode, setBaseCode] = useState('');
+  const [baseName, setBaseName] = useState('');
+  const [baseError, setBaseError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isAdmin) return;
@@ -98,7 +108,7 @@ export function AdminManagementView({
   const handleSeedCatalogs = async () => {
     await seedDefaultCatalogsIfAdmin(currentUser.uid);
     await onCatalogUpdated();
-    onNotify('Catálogo padrão (13 empresas e 32 mecânicos) sincronizado no banco de dados.');
+    onNotify('Catálogo padrão (empresas, mecânicos e bases) sincronizado no banco de dados.');
   };
 
   const handleAddCompany = async (e: React.FormEvent) => {
@@ -155,6 +165,83 @@ export function AdminManagementView({
     onNotify(`Status de ${m.name} atualizado.`);
   };
 
+  const handleAddBase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBaseError(null);
+    const normalized = baseCode.trim().toUpperCase();
+    if (normalized.length < 2) {
+      setBaseError('Informe a sigla da base com pelo menos 2 caracteres (ex: GRU, REC).');
+      return;
+    }
+    if (bases.some((b) => b.code.toUpperCase() === normalized)) {
+      setBaseError(`A base ${normalized} já está cadastrada.`);
+      return;
+    }
+    try {
+      await saveBaseItem(
+        { code: normalized, name: baseName.trim(), active: true },
+        currentUser.uid
+      );
+      setBaseCode('');
+      setBaseName('');
+      await onCatalogUpdated();
+      onNotify(`Base ${normalized} adicionada ao catálogo.`);
+    } catch (err) {
+      setBaseError(err instanceof Error ? err.message : 'Erro ao adicionar base.');
+    }
+  };
+
+  const handleUpdateBase = async (
+    b: BaseItem,
+    updates: { code?: string; name?: string; active?: boolean }
+  ): Promise<boolean> => {
+    setBaseError(null);
+    const nextCode = (updates.code ?? b.code).trim().toUpperCase();
+    if (nextCode.length < 2) {
+      setBaseError('A sigla da base deve ter pelo menos 2 caracteres.');
+      return false;
+    }
+    if (
+      nextCode !== b.code.toUpperCase() &&
+      bases.some((other) => other.id !== b.id && other.code.toUpperCase() === nextCode)
+    ) {
+      setBaseError(`Já existe outra base com o código ${nextCode}.`);
+      return false;
+    }
+    try {
+      await saveBaseItem(
+        {
+          id: b.id,
+          code: nextCode,
+          name: updates.name !== undefined ? updates.name.trim() : b.name,
+          active: updates.active !== undefined ? updates.active : b.active,
+        },
+        currentUser.uid
+      );
+      await onCatalogUpdated();
+      onNotify(`Base ${nextCode} atualizada.`);
+      return true;
+    } catch (err) {
+      setBaseError(err instanceof Error ? err.message : 'Erro ao atualizar base.');
+      return false;
+    }
+  };
+
+  const handleRemoveBase = async (b: BaseItem) => {
+    setBaseError(null);
+    if (bases.length <= 1) {
+      setBaseError('É necessário manter pelo menos 1 base cadastrada no sistema.');
+      return;
+    }
+    try {
+      await deleteBaseItem(b.id);
+      await onCatalogUpdated();
+      onNotify(`Base ${b.code} removida do catálogo.`);
+    } catch (err) {
+      setBaseError(err instanceof Error ? err.message : 'Erro ao remover base.');
+    }
+  };
+
   return (
     <div className="space-y-6 pb-20 lg:pb-8">
       <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -201,6 +288,16 @@ export function AdminManagementView({
               >
                 <Wrench className="w-3.5 h-3.5" />
                 <span>Mecânicos ({mechanics.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSubTab('BASES')}
+                className={`min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer ${
+                  subTab === 'BASES' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                }`}
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                <span>Bases ({bases.length})</span>
               </button>
             </>
           )}
@@ -253,18 +350,20 @@ export function AdminManagementView({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1.5">Base Padrão</label>
-              <input
-                list="profile-bases"
+              <select
                 value={myBase}
-                onChange={(e) => setMyBase(e.target.value.toUpperCase())}
-                maxLength={20}
-                className="w-full min-h-[44px] px-3 py-2 text-sm font-mono uppercase border border-slate-300 rounded-lg"
-              />
-              <datalist id="profile-bases">
-                {DEFAULT_BASES.map((b) => (
-                  <option key={b} value={b} />
+                onChange={(e) => setMyBase(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2 text-sm font-mono uppercase border border-slate-300 rounded-lg bg-white"
+              >
+                {myBase && !activeBases.some((b) => b.code === myBase) && (
+                  <option value={myBase}>{myBase}</option>
+                )}
+                {activeBases.map((b) => (
+                  <option key={b.id} value={b.code}>
+                    {b.code}{b.name ? ` — ${b.name}` : ''}
+                  </option>
                 ))}
-              </datalist>
+              </select>
             </div>
           </div>
           <button
@@ -372,7 +471,24 @@ export function AdminManagementView({
                           {u.email || '-'}
                         </td>
                         <td className="py-3 pr-4 font-mono text-xs text-slate-700">
-                          IMP {u.codImp || '-'} · {u.base || 'GRU'}
+                          <div className="flex items-center gap-2">
+                            <span>IMP {u.codImp || '-'}</span>
+                            <select
+                              value={u.base || activeBases[0]?.code || 'GRU'}
+                              onChange={(e) => handleUserChange(u, { base: e.target.value })}
+                              aria-label={`Base de ${u.displayName}`}
+                              className="min-h-[34px] px-2 py-1 text-xs font-mono border border-slate-300 rounded-md bg-white"
+                            >
+                              {u.base && !activeBases.some((b) => b.code === u.base) && (
+                                <option value={u.base}>{u.base}</option>
+                              )}
+                              {activeBases.map((b) => (
+                                <option key={b.id} value={b.code}>
+                                  {b.code}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
                         </td>
                         <td className="py-3 pr-4">
                           <select
@@ -538,14 +654,21 @@ export function AdminManagementView({
               />
             </div>
             <div className="flex gap-2">
-              <input
-                type="text"
+              <select
                 value={mecBase}
-                onChange={(e) => setMecBase(e.target.value.toUpperCase())}
-                placeholder="GRU"
-                maxLength={20}
-                className="w-20 min-h-[42px] px-2.5 py-1.5 text-sm font-mono uppercase border border-slate-300 rounded-lg"
-              />
+                onChange={(e) => setMecBase(e.target.value)}
+                aria-label="Base do Mecânico"
+                className="w-24 min-h-[42px] px-2 py-1.5 text-sm font-mono uppercase border border-slate-300 rounded-lg bg-white"
+              >
+                {mecBase && !activeBases.some((b) => b.code === mecBase) && (
+                  <option value={mecBase}>{mecBase}</option>
+                )}
+                {activeBases.map((b) => (
+                  <option key={b.id} value={b.code}>
+                    {b.code}
+                  </option>
+                ))}
+              </select>
               <button
                 type="submit"
                 className="flex-1 min-h-[42px] px-4 py-2 text-xs font-semibold text-white bg-[#0F4C81] hover:bg-[#0c3c66] rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
@@ -583,6 +706,137 @@ export function AdminManagementView({
                         }`}
                       >
                         {m.active ? 'Ativo' : 'Inativo'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </section>
+        </div>
+      )}
+
+      {/* Tab: Bases (Admin only) */}
+      {isAdmin && subTab === 'BASES' && (
+        <div className="space-y-4">
+          {baseError && (
+            <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800">
+              {baseError}
+            </div>
+          )}
+
+          <form
+            onSubmit={handleAddBase}
+            className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+          >
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Sigla / Código da Base *
+              </label>
+              <input
+                type="text"
+                value={baseCode}
+                onChange={(e) => setBaseCode(e.target.value.toUpperCase())}
+                placeholder="Ex: REC, SSA, FOR"
+                maxLength={20}
+                required
+                className="w-full min-h-[42px] px-3 py-1.5 text-sm font-mono uppercase border border-slate-300 rounded-lg"
+              />
+            </div>
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Descrição / Cidade (opcional)
+              </label>
+              <input
+                type="text"
+                value={baseName}
+                onChange={(e) => setBaseName(e.target.value)}
+                placeholder="Ex: Recife (PE)"
+                maxLength={80}
+                className="w-full min-h-[42px] px-3 py-1.5 text-sm border border-slate-300 rounded-lg"
+              />
+            </div>
+            <button
+              type="submit"
+              className="min-h-[42px] px-4 py-2 text-xs font-semibold text-white bg-[#0F4C81] hover:bg-[#0c3c66] rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Adicionar Base</span>
+            </button>
+          </form>
+
+          <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 overflow-x-auto space-y-3">
+            <div className="text-xs text-slate-500">
+              Edite a sigla ou descrição diretamente na tabela (salva ao sair do campo), ative/inative ou remova bases que não utilizam mais.
+            </div>
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs font-semibold text-slate-600">
+                  <th className="py-3 pr-4">Sigla / Código</th>
+                  <th className="py-3 pr-4">Descrição / Cidade</th>
+                  <th className="py-3 pr-4">Status</th>
+                  <th className="py-3 text-right">Remover</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {bases.map((b) => (
+                  <tr key={b.id}>
+                    <td className="py-2.5 pr-4">
+                      <input
+                        key={`${b.id}_code_${b.code}`}
+                        type="text"
+                        defaultValue={b.code}
+                        maxLength={20}
+                        aria-label={`Código da base ${b.code}`}
+                        onBlur={async (e) => {
+                          const input = e.currentTarget;
+                          const val = input.value.trim().toUpperCase();
+                          if (val === b.code) return;
+                          const ok = await handleUpdateBase(b, { code: val });
+                          if (!ok) {
+                            input.value = b.code;
+                          }
+                        }}
+                        className="w-28 min-h-[38px] px-2.5 py-1 text-xs font-mono font-semibold uppercase border border-slate-200 rounded-md"
+                      />
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <input
+                        key={`${b.id}_name_${b.name}`}
+                        type="text"
+                        defaultValue={b.name}
+                        maxLength={80}
+                        placeholder="Sem descrição"
+                        aria-label={`Descrição da base ${b.code}`}
+                        onBlur={(e) => {
+                          const val = e.target.value.trim();
+                          if (val !== b.name) {
+                            void handleUpdateBase(b, { name: val });
+                          }
+                        }}
+                        className="w-full min-w-[180px] min-h-[38px] px-2.5 py-1 text-xs border border-slate-200 rounded-md"
+                      />
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <button
+                        type="button"
+                        onClick={() => void handleUpdateBase(b, { active: !b.active })}
+                        className={`min-h-[36px] px-3 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
+                          b.active ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {b.active ? 'Ativa' : 'Inativa'}
+                      </button>
+                    </td>
+                    <td className="py-2.5 text-right">
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoveBase(b)}
+                        title={`Remover base ${b.code}`}
+                        className="min-h-[36px] px-3 py-1 text-xs font-medium text-red-700 bg-red-50 hover:bg-red-100 rounded-lg inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Remover</span>
                       </button>
                     </td>
                   </tr>

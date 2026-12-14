@@ -1,8 +1,19 @@
-import { CompanyItem, MechanicItem, ServiceStage, TaskStatus } from '../types/handover';
+import { BaseItem, CompanyItem, MechanicItem, ServiceStage, TaskStatus } from '../types/handover';
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'fteraoka.impacto@gmail.com';
 
 export const DEFAULT_BASES = ['GRU', 'VCP', 'GIG', 'CNF', 'CWB', 'POA', 'BSB', 'MAO'];
+
+export const DEFAULT_BASE_ITEMS: Omit<BaseItem, 'createdByUid' | 'createdAt' | 'updatedAt'>[] = [
+  { id: 'base_GRU', code: 'GRU', name: 'Guarulhos (SP)', active: true },
+  { id: 'base_VCP', code: 'VCP', name: 'Viracopos (Campinas)', active: true },
+  { id: 'base_GIG', code: 'GIG', name: 'Galeão (RJ)', active: true },
+  { id: 'base_CNF', code: 'CNF', name: 'Confins (BH)', active: true },
+  { id: 'base_CWB', code: 'CWB', name: 'Curitiba', active: true },
+  { id: 'base_POA', code: 'POA', name: 'Porto Alegre', active: true },
+  { id: 'base_BSB', code: 'BSB', name: 'Brasília', active: true },
+  { id: 'base_MAO', code: 'MAO', name: 'Manaus', active: true },
+];
 
 export const DEFAULT_CHECK_TYPES = [
   'Transit Check',

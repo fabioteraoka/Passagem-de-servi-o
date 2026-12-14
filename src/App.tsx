@@ -21,10 +21,11 @@ import { ApprovalQueueView } from './components/ApprovalQueueView';
 import { ReportsAndDashboardView } from './components/ReportsAndDashboardView';
 import { AdminManagementView } from './components/AdminManagementView';
 import { HandoverDetailModal } from './components/HandoverDetailModal';
-import { DEFAULT_COMPANIES, DEFAULT_MECHANICS } from './data/catalogDefaults';
-import { CompanyItem, HandoverRecord, MechanicItem } from './types/handover';
+import { DEFAULT_BASE_ITEMS, DEFAULT_COMPANIES, DEFAULT_MECHANICS } from './data/catalogDefaults';
+import { BaseItem, CompanyItem, HandoverRecord, MechanicItem } from './types/handover';
 import {
   deleteHandoverRecord,
+  fetchBases,
   fetchCompanies,
   fetchMechanics,
   seedDefaultCatalogsIfAdmin,
@@ -55,6 +56,9 @@ export default function App() {
   const [mechanics, setMechanics] = useState<MechanicItem[]>(() =>
     DEFAULT_MECHANICS.map((m) => ({ ...m }))
   );
+  const [bases, setBases] = useState<BaseItem[]>(() =>
+    DEFAULT_BASE_ITEMS.map((b) => ({ ...b }))
+  );
   const [editingRecord, setEditingRecord] = useState<HandoverRecord | null>(null);
   const [continuationTemplate, setContinuationTemplate] = useState<Partial<HandoverDraft> | null>(
     null
@@ -73,9 +77,14 @@ export default function App() {
   }, []);
 
   const loadCatalogs = useCallback(async () => {
-    const [compList, mechList] = await Promise.all([fetchCompanies(), fetchMechanics()]);
+    const [compList, mechList, baseList] = await Promise.all([
+      fetchCompanies(),
+      fetchMechanics(),
+      fetchBases(),
+    ]);
     setCompanies(compList);
     setMechanics(mechList);
+    setBases(baseList);
   }, []);
 
   useEffect(() => {
@@ -269,6 +278,7 @@ export default function App() {
               isPublicMode
               companies={companies}
               mechanics={mechanics}
+              bases={bases}
               existingHandovers={[]}
               editingRecord={null}
               continuationTemplate={null}
@@ -525,6 +535,7 @@ export default function App() {
               currentUser={profile}
               handovers={handovers}
               companies={companies}
+              bases={bases}
               loading={loadingHandovers}
               onCreateNew={handleOpenNewForm}
               onContinueFrom={handleContinueFrom}
@@ -539,6 +550,7 @@ export default function App() {
               currentUser={profile}
               companies={companies}
               mechanics={mechanics}
+              bases={bases}
               existingHandovers={handovers}
               editingRecord={editingRecord}
               continuationTemplate={continuationTemplate}
@@ -571,6 +583,7 @@ export default function App() {
               currentUser={profile}
               handovers={handovers}
               companies={companies}
+              bases={bases}
               onGoToApproval={() => setActiveTab('AUDITORIA')}
             />
           )}
@@ -580,6 +593,7 @@ export default function App() {
               currentUser={profile}
               companies={companies}
               mechanics={mechanics}
+              bases={bases}
               onCatalogUpdated={loadCatalogs}
               onProfileUpdated={refreshProfile}
               onNotify={showToast}
