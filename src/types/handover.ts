@@ -125,6 +125,30 @@ export interface HandoverRecord {
   updatedAt?: unknown;
 }
 
+export interface PublicHandoverSummary {
+  id: string;
+  handoverId: string;
+  createdByUid: string;
+  base: string;
+  empresa: string;
+  matricula: string;
+  voo: string;
+  data: string;
+  entradaReal: string;
+  saidaReal: string;
+  serviceStage: ServiceStage;
+  whereStopped: string;
+  pendenciasProximoTurno: string;
+  nextResponsibleName: string;
+  nextResponsibleCodImp: string;
+  teamNames: string[];
+  teamCodes: string[];
+  generatedText: string;
+  approvalStatus: ApprovalStatus;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export interface AuditLog {
   id: string;
   handoverId: string;

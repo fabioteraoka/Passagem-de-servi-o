@@ -271,6 +271,44 @@ service cloud.firestore {
         && d.createdAt is timestamp;
     }
 
+    function isValidPublicSummaryKeys(d) {
+      return d.keys().hasAll([
+        'handoverId', 'createdByUid', 'base', 'empresa', 'matricula', 'voo', 'data',
+        'entradaReal', 'saidaReal', 'serviceStage', 'whereStopped', 'pendenciasProximoTurno',
+        'nextResponsibleName', 'nextResponsibleCodImp', 'teamNames', 'teamCodes',
+        'generatedText', 'approvalStatus', 'createdAt', 'updatedAt'
+      ]) && d.keys().hasOnly([
+        'handoverId', 'createdByUid', 'base', 'empresa', 'matricula', 'voo', 'data',
+        'entradaReal', 'saidaReal', 'serviceStage', 'whereStopped', 'pendenciasProximoTurno',
+        'nextResponsibleName', 'nextResponsibleCodImp', 'teamNames', 'teamCodes',
+        'generatedText', 'approvalStatus', 'createdAt', 'updatedAt'
+      ]);
+    }
+
+    function isValidPublicSummary(d) {
+      return isValidPublicSummaryKeys(d)
+        && d.handoverId is string && isValidId(d.handoverId)
+        && d.createdByUid is string && d.createdByUid.size() >= 1 && d.createdByUid.size() <= 128
+        && d.base is string && d.base.size() >= 2 && d.base.size() <= 20
+        && d.empresa is string && d.empresa.size() >= 2 && d.empresa.size() <= 80
+        && d.matricula is string && d.matricula.size() >= 2 && d.matricula.size() <= 20 && d.matricula.matches('^[A-Z0-9-]+$')
+        && d.voo is string && d.voo.size() <= 20
+        && d.data is string && d.data.size() == 10 && d.data.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.entradaReal is string && d.entradaReal.size() == 5 && d.entradaReal.matches('^[0-9]{2}:[0-9]{2}$')
+        && d.saidaReal is string && d.saidaReal.size() == 5 && d.saidaReal.matches('^[0-9]{2}:[0-9]{2}$')
+        && d.serviceStage in ['EM_ANDAMENTO', 'AGUARDANDO_PECA', 'PAUSADO', 'CONCLUIDO']
+        && d.whereStopped is string && d.whereStopped.size() <= 500
+        && d.pendenciasProximoTurno is string && d.pendenciasProximoTurno.size() <= 1500
+        && d.nextResponsibleName is string && d.nextResponsibleName.size() <= 100
+        && d.nextResponsibleCodImp is string && d.nextResponsibleCodImp.size() <= 10
+        && d.teamNames is list && d.teamNames.size() >= 1 && d.teamNames.size() <= 8 && d.teamNames[0] is string && d.teamNames[0].size() <= 100
+        && d.teamCodes is list && d.teamCodes.size() >= 1 && d.teamCodes.size() <= 8 && d.teamCodes[0] is string && d.teamCodes[0].size() <= 10
+        && d.generatedText is string && d.generatedText.size() <= 6000
+        && d.approvalStatus in ['PENDENTE', 'APROVADO', 'REJEITADO']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Operational User Profiles (no PII)
@@ -385,8 +423,8 @@ service cloud.firestore {
 
     // 4b. Bases Catalog
     match /bases/{baseId} {
-      allow get: if isValidId(baseId) && isActiveUser();
-      allow list: if isActiveUser() && existing().active in [true, false];
+      allow get: if isValidId(baseId) && (isActiveUser() || existing().active == true);
+      allow list: if (isActiveUser() && existing().active in [true, false]) || existing().active == true;
       allow create: if isValidId(baseId)
         && isAdmin()
         && isValidBase(incoming())
@@ -482,6 +520,59 @@ service cloud.firestore {
           (incoming().action in ['APROVADO', 'REJEITADO'] && isApprover())
         );
       allow update, delete: if false;
+    }
+
+    // 7. Public Handover Summaries (Shift Continuity Lookup without Login)
+    match /publicHandoverSummaries/{summaryId} {
+      allow get: if isValidId(summaryId) && (isActiveUser() || existing().approvalStatus in ['PENDENTE', 'APROVADO']);
+      allow list: if existing().approvalStatus in ['PENDENTE', 'APROVADO'];
+
+      allow create: if isValidId(summaryId)
+        && isValidPublicSummary(incoming())
+        && incoming().handoverId == summaryId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (
+            incoming().approvalStatus == 'PENDENTE'
+            && existsAfter(/databases/$(database)/documents/handovers/$(summaryId))
+            && (
+              (isActiveUser() && incoming().createdByUid == request.auth.uid) ||
+              (request.auth == null && incoming().createdByUid == 'public_form')
+            )
+          ) ||
+          (
+            isActiveUser()
+            && exists(/databases/$(database)/documents/handovers/$(summaryId))
+            && incoming().approvalStatus in ['PENDENTE', 'APROVADO']
+            && incoming().approvalStatus == get(/databases/$(database)/documents/handovers/$(summaryId)).data.approvalStatus
+          )
+        );
+
+      allow update: if isValidId(summaryId)
+        && isActiveUser()
+        && isValidPublicSummary(incoming())
+        && incoming().handoverId == existing().handoverId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isApprover() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'updatedAt'])
+          ) ||
+          (
+            existing().createdByUid == request.auth.uid &&
+            existing().approvalStatus != 'APROVADO' &&
+            incoming().approvalStatus == 'PENDENTE'
+          )
+        );
+
+      allow delete: if isValidId(summaryId) && (
+        isAdmin() ||
+        (isActiveUser() && existing().createdByUid == request.auth.uid && existing().approvalStatus == 'PENDENTE')
+      );
     }
   }
 }

@@ -73,6 +73,9 @@ Qualquer mecânico ou ajudante pode acessar diretamente a tela inicial pelo celu
    - **Equipe Executante (até 8 técnicos)**: ao selecionar o nome do mecânico, o **Cód. IMP** é preenchido automaticamente.
 5. **05. Auditoria e Texto da Passagem**:
    - Gera o texto formatado completo em tempo real com botão **Copiar texto da passagem** em 1 toque (ideal para envio rápido em grupos operacionais/WhatsApp) antes ou depois de salvar.
+6. **Consultar Turnos da Base (Sem Login)**:
+   - Na mesma tela pública inicial, a aba **Consultar Turnos da Base** permite que qualquer mecânico consulte os resumos finais das passagens anteriores mesmo sem estar logado (ideal ao retornar de folga).
+   - Filtre por **Base**, **Intervalo de Dias** (com atalhos rápidos como *Hoje*, *Últimos 3/7/15 dias*), **Empresa**, **Quem atendeu** (nome/Cód. IMP para contato) e busca por texto/matrícula/voo, sem expor dados comerciais ou internos de gestão.
 
 ---
 

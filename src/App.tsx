@@ -8,6 +8,7 @@ import {
   LogIn,
   LogOut,
   Plus,
+  Search,
   ShieldCheck,
   UserCog,
   X,
@@ -21,18 +22,22 @@ import { ApprovalQueueView } from './components/ApprovalQueueView';
 import { ReportsAndDashboardView } from './components/ReportsAndDashboardView';
 import { AdminManagementView } from './components/AdminManagementView';
 import { HandoverDetailModal } from './components/HandoverDetailModal';
+import { PublicBaseConsultView } from './components/PublicBaseConsultView';
 import { DEFAULT_BASE_ITEMS, DEFAULT_COMPANIES, DEFAULT_MECHANICS } from './data/catalogDefaults';
 import { BaseItem, CompanyItem, HandoverRecord, MechanicItem } from './types/handover';
 import {
   deleteHandoverRecord,
+  fetchActiveBasesPublic,
   fetchBases,
   fetchCompanies,
   fetchMechanics,
   seedDefaultCatalogsIfAdmin,
+  syncMissingPublicSummaries,
 } from './services/firestoreService';
 import { HandoverDraft } from './utils/handoverLogic';
 
 type AppTab = 'BASE' | 'FORM' | 'AUDITORIA' | 'RELATORIOS' | 'ADMIN';
+type PublicTab = 'FORM' | 'CONSULTA';
 
 export default function App() {
   const {
@@ -65,9 +70,11 @@ export default function App() {
   );
   const [inspectingRecord, setInspectingRecord] = useState<HandoverRecord | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [publicTab, setPublicTab] = useState<PublicTab>('FORM');
   const [publicSubmittedText, setPublicSubmittedText] = useState<string | null>(null);
   const [publicCopied, setPublicCopied] = useState(false);
   const seededRef = useRef(false);
+  const syncedSummariesRef = useRef(false);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -112,6 +119,21 @@ export default function App() {
   }, [authReady, profile, loadCatalogs]);
 
   useEffect(() => {
+    if (!authReady || (firebaseUser && profile)) return;
+    let active = true;
+    const loadPublicBases = async () => {
+      const baseList = await fetchActiveBasesPublic();
+      if (active && baseList.length > 0) {
+        setBases(baseList);
+      }
+    };
+    void loadPublicBases();
+    return () => {
+      active = false;
+    };
+  }, [authReady, firebaseUser, profile]);
+
+  useEffect(() => {
     if (!authReady || !firebaseUser || !profile || !profile.active) {
       setHandovers([]);
       setLoadingHandovers(false);
@@ -136,6 +158,10 @@ export default function App() {
           .sort((a, b) => b.data.localeCompare(a.data));
         setHandovers(list);
         setLoadingHandovers(false);
+        if (!syncedSummariesRef.current && list.length > 0) {
+          syncedSummariesRef.current = true;
+          void syncMissingPublicSummaries(list);
+        }
       },
       (error) => {
         setLoadingHandovers(false);
@@ -213,7 +239,41 @@ export default function App() {
             </div>
           )}
 
-          {publicSubmittedText ? (
+          {/* Public Mode Switcher: Submit Form vs Base Shift Consultation */}
+          <div className="bg-white border border-slate-200 rounded-2xl p-1.5 grid grid-cols-2 gap-1.5 max-w-xl">
+            <button
+              type="button"
+              onClick={() => setPublicTab('FORM')}
+              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                publicTab === 'FORM'
+                  ? 'bg-[#0F4C81] text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Plus className="w-4 h-4 shrink-0" />
+              <span>Registrar Passagem</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPublicTab('CONSULTA')}
+              className={`min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                publicTab === 'CONSULTA'
+                  ? 'bg-[#0F4C81] text-white'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Search className="w-4 h-4 shrink-0" />
+              <span>Consultar Turnos da Base</span>
+            </button>
+          </div>
+
+          {publicTab === 'CONSULTA' ? (
+            <PublicBaseConsultView
+              bases={bases}
+              companies={companies}
+              mechanics={mechanics}
+            />
+          ) : publicSubmittedText ? (
             <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-5 max-w-3xl mx-auto">
               <div className="flex items-start gap-3">
                 <CheckCircle2 className="w-6 h-6 text-emerald-700 shrink-0 mt-0.5" />
@@ -251,17 +311,31 @@ export default function App() {
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPublicSubmittedText(null);
-                    setPublicCopied(false);
-                  }}
-                  className="min-h-[46px] px-5 py-2.5 text-sm font-semibold text-white bg-[#0F4C81] hover:bg-[#0c3c66] rounded-xl flex items-center gap-2 cursor-pointer"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>Registrar Nova Passagem</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPublicSubmittedText(null);
+                      setPublicCopied(false);
+                    }}
+                    className="min-h-[46px] px-5 py-2.5 text-sm font-semibold text-white bg-[#0F4C81] hover:bg-[#0c3c66] rounded-xl flex items-center gap-2 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Registrar Nova Passagem</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPublicSubmittedText(null);
+                      setPublicCopied(false);
+                      setPublicTab('CONSULTA');
+                    }}
+                    className="min-h-[46px] px-4 py-2.5 text-sm font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-xl flex items-center gap-2 cursor-pointer"
+                  >
+                    <Search className="w-4 h-4" />
+                    <span>Consultar Turnos da Base</span>
+                  </button>
+                </div>
                 <button
                   type="button"
                   onClick={signInWithGoogle}

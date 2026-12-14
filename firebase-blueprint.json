@@ -179,6 +179,39 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["handoverId", "actorUid", "actorName", "action", "note", "createdAt"]
+    },
+    "PublicHandoverSummary": {
+      "title": "PublicHandoverSummary",
+      "description": "Sanitized operational handover summary readable without login for shift continuity lookup by base.",
+      "type": "object",
+      "properties": {
+        "handoverId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "base": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "empresa": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "matricula": { "type": "string", "minLength": 2, "maxLength": 20, "pattern": "^[A-Z0-9\\-]+$" },
+        "voo": { "type": "string", "maxLength": 20 },
+        "data": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "entradaReal": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^\\d{2}:\\d{2}$" },
+        "saidaReal": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^\\d{2}:\\d{2}$" },
+        "serviceStage": { "type": "string", "enum": ["EM_ANDAMENTO", "AGUARDANDO_PECA", "PAUSADO", "CONCLUIDO"] },
+        "whereStopped": { "type": "string", "maxLength": 500 },
+        "pendenciasProximoTurno": { "type": "string", "maxLength": 1500 },
+        "nextResponsibleName": { "type": "string", "maxLength": 100 },
+        "nextResponsibleCodImp": { "type": "string", "maxLength": 10 },
+        "teamNames": { "type": "array" },
+        "teamCodes": { "type": "array" },
+        "generatedText": { "type": "string", "maxLength": 6000 },
+        "approvalStatus": { "type": "string", "enum": ["PENDENTE", "APROVADO", "REJEITADO"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "handoverId", "createdByUid", "base", "empresa", "matricula", "voo", "data",
+        "entradaReal", "saidaReal", "serviceStage", "whereStopped", "pendenciasProximoTurno",
+        "nextResponsibleName", "nextResponsibleCodImp", "teamNames", "teamCodes",
+        "generatedText", "approvalStatus", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -213,6 +246,10 @@
     "/auditLogs/{logId}": {
       "schema": { "$ref": "#/entities/AuditLog" },
       "description": "Immutable audit events for handovers."
+    },
+    "/publicHandoverSummaries/{summaryId}": {
+      "schema": { "$ref": "#/entities/PublicHandoverSummary" },
+      "description": "Publicly readable operational shift summaries by base."
     }
   }
 }

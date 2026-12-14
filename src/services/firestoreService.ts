@@ -24,6 +24,7 @@ import {
   HandoverRecord,
   MechanicItem,
   PendingInvite,
+  PublicHandoverSummary,
   UserProfile,
   UserRole,
 } from '../types/handover';
@@ -109,6 +110,43 @@ export async function fetchBases(): Promise<BaseItem[]> {
     }
     const items = snap.docs.map((d) => ({ ...(d.data() as Omit<BaseItem, 'id'>), id: d.id }));
     return items.sort((a, b) => a.code.localeCompare(b.code));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchActiveBasesPublic(): Promise<BaseItem[]> {
+  try {
+    const q = query(collection(db, 'bases'), where('active', '==', true), limit(100));
+    const snap = await getDocs(q);
+    if (snap.empty) {
+      return DEFAULT_BASE_ITEMS.map((b) => ({ ...b }));
+    }
+    const items = snap.docs.map((d) => ({ ...(d.data() as Omit<BaseItem, 'id'>), id: d.id }));
+    return items.sort((a, b) => a.code.localeCompare(b.code));
+  } catch {
+    return DEFAULT_BASE_ITEMS.map((b) => ({ ...b }));
+  }
+}
+
+export async function fetchPublicHandoverSummaries(
+  maxRows = 300
+): Promise<PublicHandoverSummary[]> {
+  const path = 'publicHandoverSummaries';
+  try {
+    const q = query(
+      collection(db, path),
+      where('approvalStatus', 'in', ['PENDENTE', 'APROVADO']),
+      limit(maxRows)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ ...(d.data() as Omit<PublicHandoverSummary, 'id'>), id: d.id }))
+      .sort((a, b) => {
+        const byDate = b.data.localeCompare(a.data);
+        if (byDate !== 0) return byDate;
+        return b.entradaReal.localeCompare(a.entradaReal);
+      });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -355,6 +393,34 @@ function buildValidatedPayload(
   };
 }
 
+function buildPublicSummaryFields(
+  handoverId: string,
+  createdByUid: string,
+  payload: ReturnType<typeof buildValidatedPayload>,
+  approvalStatus: ApprovalStatus
+) {
+  return {
+    handoverId,
+    createdByUid,
+    base: payload.base,
+    empresa: payload.empresa,
+    matricula: payload.matricula,
+    voo: payload.voo,
+    data: payload.data,
+    entradaReal: payload.entradaReal,
+    saidaReal: payload.saidaReal,
+    serviceStage: payload.serviceStage,
+    whereStopped: payload.whereStopped,
+    pendenciasProximoTurno: payload.pendenciasProximoTurno,
+    nextResponsibleName: payload.nextResponsibleName,
+    nextResponsibleCodImp: payload.nextResponsibleCodImp,
+    teamNames: payload.teamNames,
+    teamCodes: payload.teamCodes,
+    generatedText: payload.generatedText,
+    approvalStatus,
+  };
+}
+
 export async function createHandover(
   draft: HandoverDraft,
   user: UserProfile | null,
@@ -373,7 +439,8 @@ export async function createHandover(
           FIELD_LIMITS.personNameMax
         );
 
-    await setDoc(doc(db, 'handovers', handoverId), {
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'handovers', handoverId), {
       createdByUid,
       createdByName,
       ...payload,
@@ -385,6 +452,14 @@ export async function createHandover(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+    batch.set(doc(db, 'publicHandoverSummaries', handoverId), {
+      ...buildPublicSummaryFields(handoverId, createdByUid, payload, 'PENDENTE'),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    await batch.commit();
 
     if (user) {
       const logId = generateDocId('log');
@@ -428,7 +503,36 @@ export async function updateHandoverRecord(
       updateData.approvedByName = '';
       updateData.approvedAtIso = '';
     }
-    await updateDoc(doc(db, 'handovers', handoverId), updateData);
+    const handoverRef = doc(db, 'handovers', handoverId);
+    const summaryRef = doc(db, 'publicHandoverSummaries', handoverId);
+    const [handoverSnap, summarySnap] = await Promise.all([
+      getDoc(handoverRef),
+      getDoc(summaryRef),
+    ]);
+    const currentApproval =
+      !isAdminOverride
+        ? 'PENDENTE'
+        : ((handoverSnap.data() as { approvalStatus?: ApprovalStatus } | undefined)
+            ?.approvalStatus || 'PENDENTE');
+    const createdByUid =
+      (handoverSnap.data() as { createdByUid?: string } | undefined)?.createdByUid ||
+      actor.uid;
+
+    const batch = writeBatch(db);
+    batch.update(handoverRef, updateData);
+    if (summarySnap.exists()) {
+      batch.update(summaryRef, {
+        ...buildPublicSummaryFields(handoverId, createdByUid, payload, currentApproval),
+        updatedAt: serverTimestamp(),
+      });
+    } else if (currentApproval !== 'REJEITADO') {
+      batch.set(summaryRef, {
+        ...buildPublicSummaryFields(handoverId, createdByUid, payload, currentApproval),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
 
     const logId = generateDocId('log');
     await setDoc(doc(db, 'auditLogs', logId), {
@@ -454,7 +558,12 @@ export async function decideHandoverApproval(
 ): Promise<void> {
   const path = `handovers/${handoverId}`;
   try {
-    await updateDoc(doc(db, 'handovers', handoverId), {
+    const handoverRef = doc(db, 'handovers', handoverId);
+    const summaryRef = doc(db, 'publicHandoverSummaries', handoverId);
+    const summarySnap = await getDoc(summaryRef);
+
+    const batch = writeBatch(db);
+    batch.update(handoverRef, {
       approvalStatus: decision,
       approvedByUid: approver.uid,
       approvedByName: sanitizeString(approver.displayName, 100),
@@ -464,6 +573,15 @@ export async function decideHandoverApproval(
       auditSummary: sanitizeString(auditSummary, FIELD_LIMITS.auditSummaryMax),
       updatedAt: serverTimestamp(),
     });
+
+    if (summarySnap.exists()) {
+      batch.update(summaryRef, {
+        approvalStatus: decision,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    await batch.commit();
 
     const logId = generateDocId('log');
     await setDoc(doc(db, 'auditLogs', logId), {
@@ -482,9 +600,56 @@ export async function decideHandoverApproval(
 export async function deleteHandoverRecord(handoverId: string): Promise<void> {
   const path = `handovers/${handoverId}`;
   try {
-    await deleteDoc(doc(db, 'handovers', handoverId));
+    const summaryRef = doc(db, 'publicHandoverSummaries', handoverId);
+    const summarySnap = await getDoc(summaryRef);
+    const batch = writeBatch(db);
+    batch.delete(doc(db, 'handovers', handoverId));
+    if (summarySnap.exists()) {
+      batch.delete(summaryRef);
+    }
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function syncMissingPublicSummaries(handovers: HandoverRecord[]): Promise<void> {
+  const candidates = handovers.filter((h) => h.approvalStatus !== 'REJEITADO').slice(0, 150);
+  if (candidates.length === 0) return;
+  try {
+    const existing = await fetchPublicHandoverSummaries(300);
+    const existingIds = new Set(existing.map((s) => s.handoverId));
+    const missing = candidates.filter((h) => !existingIds.has(h.id));
+    if (missing.length === 0) return;
+
+    const batch = writeBatch(db);
+    for (const h of missing.slice(0, 40)) {
+      batch.set(doc(db, 'publicHandoverSummaries', h.id), {
+        handoverId: h.id,
+        createdByUid: h.createdByUid,
+        base: sanitizeString(h.base.toUpperCase(), FIELD_LIMITS.baseMax),
+        empresa: sanitizeString(h.empresa, FIELD_LIMITS.empresaMax),
+        matricula: sanitizeString(h.matricula.toUpperCase(), FIELD_LIMITS.matriculaMax),
+        voo: sanitizeString(h.voo.toUpperCase(), FIELD_LIMITS.vooMax),
+        data: h.data,
+        entradaReal: h.entradaReal,
+        saidaReal: h.saidaReal,
+        serviceStage: h.serviceStage,
+        whereStopped: sanitizeString(h.whereStopped, FIELD_LIMITS.whereStoppedMax),
+        pendenciasProximoTurno: sanitizeString(h.pendenciasProximoTurno, FIELD_LIMITS.pendenciasMax),
+        nextResponsibleName: sanitizeString(h.nextResponsibleName, FIELD_LIMITS.personNameMax),
+        nextResponsibleCodImp: sanitizeString(h.nextResponsibleCodImp, FIELD_LIMITS.codImpMax),
+        teamNames: h.teamNames.slice(0, 8),
+        teamCodes: h.teamCodes.slice(0, 8),
+        generatedText: sanitizeString(h.generatedText, FIELD_LIMITS.generatedTextMax),
+        approvalStatus: h.approvalStatus,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+  } catch {
+    // Non-fatal background backfill
   }
 }
 
