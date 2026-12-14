@@ -3,7 +3,7 @@ import { ClipboardCheck, ShieldCheck, Clock, FileSpreadsheet } from 'lucide-reac
 import { useAuth } from '../context/AuthContext';
 
 export function LoginScreen() {
-  const { signInWithGoogle, authError } = useAuth();
+  const { signInWithGoogle, signingIn, authError } = useAuth();
 
   return (
     <div className="min-h-screen bg-slate-50 flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8">
@@ -61,9 +61,10 @@ export function LoginScreen() {
           <button
             type="button"
             onClick={signInWithGoogle}
-            className="w-full min-h-[48px] px-5 py-3 bg-[#0F4C81] hover:bg-[#0c3c66] text-white font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-3 cursor-pointer"
+            disabled={signingIn}
+            className="w-full min-h-[48px] px-5 py-3 bg-[#0F4C81] hover:bg-[#0c3c66] disabled:opacity-60 disabled:cursor-wait text-white font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-3 cursor-pointer"
           >
-            <span>Entrar com Google</span>
+            <span>{signingIn ? 'Abrindo login Google...' : 'Entrar com Google'}</span>
           </button>
 
           <p className="text-xs text-slate-500 leading-relaxed">

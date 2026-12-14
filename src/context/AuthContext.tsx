@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
 import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
@@ -9,19 +9,49 @@ interface AuthContextValue {
   firebaseUser: User | null;
   profile: UserProfile | null;
   authReady: boolean;
+  signingIn: boolean;
   authError: string | null;
   signInWithGoogle: () => Promise<void>;
   signOutUser: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  clearAuthError: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+function formatAuthError(err: unknown): string {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+
+  if (code === 'auth/cancelled-popup-request') {
+    return 'A solicitação de login foi cancelada por cliques repetidos ou por outro pop-up aberto. Feche janelas do Google pendentes e clique uma única vez em Entrar com Google.';
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return 'A janela de login do Google foi fechada antes da conclusão do acesso.';
+  }
+  if (code === 'auth/popup-blocked') {
+    return 'O navegador bloqueou o pop-up de login do Google. Libere pop-ups para este site e tente novamente.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+    return `Domínio (${host}) não autorizado no Firebase Authentication. Adicione-o em Authentication > Settings > Authorized domains.`;
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Falha de conexão ao autenticar com o Google. Verifique sua internet e tente novamente.';
+  }
+
+  return err instanceof Error ? err.message : 'Não foi possível concluir o login com Google.';
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const signInInFlightRef = useRef(false);
 
   const syncUserProfile = useCallback(async (user: User) => {
     const userPath = `users/${user.uid}`;
@@ -97,13 +127,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [syncUserProfile]);
 
   const signInWithGoogle = useCallback(async () => {
+    if (signInInFlightRef.current) return;
+    signInInFlightRef.current = true;
+    setSigningIn(true);
     setAuthError(null);
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setAuthError(
-        err instanceof Error ? err.message : 'Não foi possível concluir o login com Google.'
-      );
+      setAuthError(formatAuthError(err));
+    } finally {
+      signInInFlightRef.current = false;
+      setSigningIn(false);
     }
   }, []);
 
@@ -118,16 +152,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [firebaseUser, syncUserProfile]);
 
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
+
   return (
     <AuthContext.Provider
       value={{
         firebaseUser,
         profile,
         authReady,
+        signingIn,
         authError,
         signInWithGoogle,
         signOutUser,
         refreshProfile,
+        clearAuthError,
       }}
     >
       {children}
