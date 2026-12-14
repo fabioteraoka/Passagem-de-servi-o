@@ -258,16 +258,6 @@ export function analyzeHandoverIssues(
     });
   }
 
-  if (target.serviceStage === 'CONCLUIDO' && !normRelease) {
-    issues.push({
-      id: 'missing-release',
-      severity: 'ALERTA',
-      category: 'DIVERGENCIA',
-      title: 'Serviço concluído sem número de Release',
-      description: 'Registros finalizados devem informar o número do Release para faturamento.',
-    });
-  }
-
   const woPairs = [
     { label: 'WO 1', wo: target.wo1, obs: target.wo1Obs },
     { label: 'WO 2', wo: target.wo2, obs: target.wo2Obs },

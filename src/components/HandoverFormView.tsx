@@ -555,7 +555,7 @@ export function HandoverFormView({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">Release (nº)</label>
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">Release (nº · opcional)</label>
             <input
               type="text"
               value={draft.releaseNum}
