@@ -1,0 +1,6 @@
+{
+  "name": "IMPACTO MNT — Passagem de Serviço",
+  "description": "Sistema operacional de passagem de serviço aeronáutica, controle de continuidade na base, auditoria de duplicidades, apuração de horas por mecânico e empresa e exportação gerencial em PDF e Excel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,457 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedSignedIn() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedSignedIn() && request.auth.token.email == 'fteraoka.impacto@gmail.com';
+    }
+
+    function userDocPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function hasUserDoc(uid) {
+      return exists(userDocPath(uid));
+    }
+
+    function getUserDoc(uid) {
+      return get(userDocPath(uid)).data;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedSignedIn() &&
+        hasUserDoc(request.auth.uid) &&
+        getUserDoc(request.auth.uid).active == true &&
+        getUserDoc(request.auth.uid).role == 'admin'
+      );
+    }
+
+    function isApprover() {
+      return isAdmin() || (
+        isVerifiedSignedIn() &&
+        hasUserDoc(request.auth.uid) &&
+        getUserDoc(request.auth.uid).active == true &&
+        getUserDoc(request.auth.uid).role == 'aprovador'
+      );
+    }
+
+    function isActiveUser() {
+      return isBootstrappedAdmin() || (
+        isVerifiedSignedIn() &&
+        hasUserDoc(request.auth.uid) &&
+        getUserDoc(request.auth.uid).active == true
+      );
+    }
+
+    function isNum(val) {
+      return val is int || val is float;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(d) {
+      return d.keys().hasAll(['uid', 'displayName', 'role', 'codImp', 'base', 'active', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'displayName', 'role', 'codImp', 'base', 'active', 'createdAt', 'updatedAt'])
+        && d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128
+        && d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 100
+        && d.role in ['mecanico', 'aprovador', 'admin']
+        && d.codImp is string && d.codImp.size() <= 10
+        && d.base is string && d.base.size() <= 20
+        && d.active is bool
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(d) {
+      return d.keys().hasAll(['uid', 'email', 'updatedAt'])
+        && d.keys().hasOnly(['uid', 'email', 'updatedAt'])
+        && d.uid is string && d.uid.size() >= 1 && d.uid.size() <= 128
+        && d.email is string && d.email.size() >= 3 && d.email.size() <= 200
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPendingInvite(d) {
+      return d.keys().hasAll(['email', 'displayName', 'role', 'codImp', 'base', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['email', 'displayName', 'role', 'codImp', 'base', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.email is string && d.email.size() >= 3 && d.email.size() <= 200
+        && d.displayName is string && d.displayName.size() <= 100
+        && d.role in ['mecanico', 'aprovador', 'admin']
+        && d.codImp is string && d.codImp.size() <= 10
+        && d.base is string && d.base.size() <= 20
+        && d.createdByUid is string && d.createdByUid.size() >= 1 && d.createdByUid.size() <= 128
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidCompany(d) {
+      return d.keys().hasAll(['name', 'code', 'active', 'hourlyRate', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['name', 'code', 'active', 'hourlyRate', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.name is string && d.name.size() >= 2 && d.name.size() <= 80
+        && d.code is string && d.code.size() <= 15
+        && d.active is bool
+        && isNum(d.hourlyRate) && d.hourlyRate >= 0 && d.hourlyRate <= 100000
+        && d.createdByUid is string && d.createdByUid.size() >= 1 && d.createdByUid.size() <= 128
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidMechanic(d) {
+      return d.keys().hasAll(['name', 'codImp', 'base', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.keys().hasOnly(['name', 'codImp', 'base', 'active', 'createdByUid', 'createdAt', 'updatedAt'])
+        && d.name is string && d.name.size() >= 2 && d.name.size() <= 100
+        && d.codImp is string && d.codImp.size() >= 1 && d.codImp.size() <= 10
+        && d.base is string && d.base.size() <= 20
+        && d.active is bool
+        && d.createdByUid is string && d.createdByUid.size() >= 1 && d.createdByUid.size() <= 128
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidTaskStatus(val) {
+      return val in ['OK', 'PEND', 'N/A'];
+    }
+
+    function isValidHandoverKeys(d) {
+      return d.keys().hasAll([
+        'createdByUid', 'createdByName', 'base', 'empresa', 'matricula', 'data',
+        'voo', 'tipoAc', 'origem', 'destino', 'posicao', 'combustivelKg',
+        'decolagem', 'tipoCheck', 'wo1', 'wo1Obs', 'wo2', 'wo2Obs',
+        'wo3', 'wo3Obs', 'wo4', 'wo4Obs', 'entradaReal', 'saidaReal',
+        'releaseNum', 'horaExtra', 'referencias',
+        'taskParabrisas', 'taskCalibragemRodas', 'taskOleoIdg', 'taskOleoMotores',
+        'taskOleoHidraulico', 'taskOleoApu', 'taskOxigenio', 'taskDespreservacao',
+        'materialEmbarcado', 'outrosServicos', 'pendenciasProximoTurno',
+        'serviceStage', 'whereStopped', 'nextResponsibleName', 'nextResponsibleCodImp',
+        'teamNames', 'teamCodes', 'durationMinutes', 'overtimeMinutes',
+        'totalManHoursMinutes', 'generatedText', 'approvalStatus',
+        'approvedByUid', 'approvedByName', 'approvalNote', 'approvedAtIso',
+        'auditFlagsCount', 'auditSummary', 'createdAt', 'updatedAt'
+      ]) && d.keys().hasOnly([
+        'createdByUid', 'createdByName', 'base', 'empresa', 'matricula', 'data',
+        'voo', 'tipoAc', 'origem', 'destino', 'posicao', 'combustivelKg',
+        'decolagem', 'tipoCheck', 'wo1', 'wo1Obs', 'wo2', 'wo2Obs',
+        'wo3', 'wo3Obs', 'wo4', 'wo4Obs', 'entradaReal', 'saidaReal',
+        'releaseNum', 'horaExtra', 'referencias',
+        'taskParabrisas', 'taskCalibragemRodas', 'taskOleoIdg', 'taskOleoMotores',
+        'taskOleoHidraulico', 'taskOleoApu', 'taskOxigenio', 'taskDespreservacao',
+        'materialEmbarcado', 'outrosServicos', 'pendenciasProximoTurno',
+        'serviceStage', 'whereStopped', 'nextResponsibleName', 'nextResponsibleCodImp',
+        'teamNames', 'teamCodes', 'durationMinutes', 'overtimeMinutes',
+        'totalManHoursMinutes', 'generatedText', 'approvalStatus',
+        'approvedByUid', 'approvedByName', 'approvalNote', 'approvedAtIso',
+        'auditFlagsCount', 'auditSummary', 'createdAt', 'updatedAt'
+      ]);
+    }
+
+    function isValidHandoverFlight(d) {
+      return d.createdByUid is string && d.createdByUid.size() >= 1 && d.createdByUid.size() <= 128
+        && d.createdByName is string && d.createdByName.size() >= 1 && d.createdByName.size() <= 100
+        && d.base is string && d.base.size() >= 2 && d.base.size() <= 20
+        && d.empresa is string && d.empresa.size() >= 2 && d.empresa.size() <= 80
+        && d.matricula is string && d.matricula.size() >= 2 && d.matricula.size() <= 20 && d.matricula.matches('^[A-Z0-9-]+$')
+        && d.data is string && d.data.size() == 10 && d.data.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.voo is string && d.voo.size() <= 20
+        && d.tipoAc is string && d.tipoAc.size() <= 30
+        && d.origem is string && d.origem.size() <= 10
+        && d.destino is string && d.destino.size() <= 10
+        && d.posicao is string && d.posicao.size() <= 20
+        && isNum(d.combustivelKg) && d.combustivelKg >= 0 && d.combustivelKg <= 500000
+        && d.decolagem is string && d.decolagem.size() <= 10
+        && d.tipoCheck is string && d.tipoCheck.size() <= 50;
+    }
+
+    function isValidHandoverWosAndTimes(d) {
+      return d.wo1 is string && d.wo1.size() <= 30
+        && d.wo1Obs is string && d.wo1Obs.size() <= 250
+        && d.wo2 is string && d.wo2.size() <= 30
+        && d.wo2Obs is string && d.wo2Obs.size() <= 250
+        && d.wo3 is string && d.wo3.size() <= 30
+        && d.wo3Obs is string && d.wo3Obs.size() <= 250
+        && d.wo4 is string && d.wo4.size() <= 30
+        && d.wo4Obs is string && d.wo4Obs.size() <= 250
+        && d.entradaReal is string && d.entradaReal.size() == 5 && d.entradaReal.matches('^[0-9]{2}:[0-9]{2}$')
+        && d.saidaReal is string && d.saidaReal.size() == 5 && d.saidaReal.matches('^[0-9]{2}:[0-9]{2}$')
+        && d.releaseNum is string && d.releaseNum.size() <= 40
+        && d.horaExtra is string && d.horaExtra.size() <= 5
+        && d.referencias is string && d.referencias.size() <= 500;
+    }
+
+    function isValidHandoverTasks(d) {
+      return isValidTaskStatus(d.taskParabrisas)
+        && isValidTaskStatus(d.taskCalibragemRodas)
+        && isValidTaskStatus(d.taskOleoIdg)
+        && isValidTaskStatus(d.taskOleoMotores)
+        && isValidTaskStatus(d.taskOleoHidraulico)
+        && isValidTaskStatus(d.taskOleoApu)
+        && isValidTaskStatus(d.taskOxigenio)
+        && isValidTaskStatus(d.taskDespreservacao)
+        && d.materialEmbarcado is string && d.materialEmbarcado.size() <= 300
+        && d.outrosServicos is string && d.outrosServicos.size() <= 1500
+        && d.pendenciasProximoTurno is string && d.pendenciasProximoTurno.size() <= 1500;
+    }
+
+    function isValidHandoverMeta(d) {
+      return d.serviceStage in ['EM_ANDAMENTO', 'AGUARDANDO_PECA', 'PAUSADO', 'CONCLUIDO']
+        && d.whereStopped is string && d.whereStopped.size() <= 500
+        && d.nextResponsibleName is string && d.nextResponsibleName.size() <= 100
+        && d.nextResponsibleCodImp is string && d.nextResponsibleCodImp.size() <= 10
+        && d.teamNames is list && d.teamNames.size() >= 1 && d.teamNames.size() <= 8 && d.teamNames[0] is string && d.teamNames[0].size() <= 100
+        && d.teamCodes is list && d.teamCodes.size() >= 1 && d.teamCodes.size() <= 8 && d.teamCodes[0] is string && d.teamCodes[0].size() <= 10
+        && isNum(d.durationMinutes) && d.durationMinutes >= 0 && d.durationMinutes <= 1440
+        && isNum(d.overtimeMinutes) && d.overtimeMinutes >= 0 && d.overtimeMinutes <= 1440
+        && isNum(d.totalManHoursMinutes) && d.totalManHoursMinutes >= 0 && d.totalManHoursMinutes <= 20000
+        && d.generatedText is string && d.generatedText.size() <= 6000
+        && d.approvalStatus in ['PENDENTE', 'APROVADO', 'REJEITADO']
+        && d.approvedByUid is string && d.approvedByUid.size() <= 128
+        && d.approvedByName is string && d.approvedByName.size() <= 100
+        && d.approvalNote is string && d.approvalNote.size() <= 500
+        && d.approvedAtIso is string && d.approvedAtIso.size() <= 40
+        && isNum(d.auditFlagsCount) && d.auditFlagsCount >= 0 && d.auditFlagsCount <= 50
+        && d.auditSummary is string && d.auditSummary.size() <= 600
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidHandover(d) {
+      return isValidHandoverKeys(d)
+        && isValidHandoverFlight(d)
+        && isValidHandoverWosAndTimes(d)
+        && isValidHandoverTasks(d)
+        && isValidHandoverMeta(d);
+    }
+
+    function isValidAuditLog(d) {
+      return d.keys().hasAll(['handoverId', 'actorUid', 'actorName', 'action', 'note', 'createdAt'])
+        && d.keys().hasOnly(['handoverId', 'actorUid', 'actorName', 'action', 'note', 'createdAt'])
+        && d.handoverId is string && isValidId(d.handoverId)
+        && d.actorUid is string && d.actorUid.size() >= 1 && d.actorUid.size() <= 128
+        && d.actorName is string && d.actorName.size() >= 1 && d.actorName.size() <= 100
+        && d.action in ['CRIADO', 'EDITADO', 'APROVADO', 'REJEITADO']
+        && d.note is string && d.note.size() <= 500
+        && d.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Operational User Profiles (no PII)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerifiedSignedIn() && (isOwner(userId) || isActiveUser());
+      allow list: if isVerifiedSignedIn() && (isAdmin() || (isActiveUser() && existing().active == true));
+
+      allow create: if isValidId(userId)
+        && isVerifiedSignedIn()
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            (
+              (incoming().active == false && incoming().role == 'mecanico') ||
+              (isBootstrappedAdmin() && incoming().active == true && incoming().role == 'admin')
+            )
+          )
+        );
+
+      allow update: if isValidId(userId)
+        && isVerifiedSignedIn()
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            isActiveUser() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'codImp', 'base', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // 1b. Isolated PII (Email)
+      match /private/{infoId} {
+        allow get: if isValidId(userId) && isValidId(infoId) && isVerifiedSignedIn() && (isOwner(userId) || isAdmin());
+        allow list: if isVerifiedSignedIn() && (isOwner(userId) || isAdmin());
+        allow create, update: if isValidId(userId) && isValidId(infoId)
+          && isVerifiedSignedIn()
+          && (isOwner(userId) || isAdmin())
+          && isValidUserPrivateInfo(incoming())
+          && incoming().uid == userId
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(userId) && isValidId(infoId) && isAdmin();
+      }
+    }
+
+    // 2. Pending Invites (Admin assigns roles before user first sign-in)
+    match /pendingInvites/{inviteId} {
+      allow get: if isValidId(inviteId) && isVerifiedSignedIn() && (isAdmin() || existing().email == request.auth.token.email);
+      allow list: if isVerifiedSignedIn() && (isAdmin() || existing().email == request.auth.token.email);
+      allow create: if isValidId(inviteId)
+        && isAdmin()
+        && isValidPendingInvite(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(inviteId)
+        && isAdmin()
+        && isValidPendingInvite(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(inviteId) && (isAdmin() || (isVerifiedSignedIn() && existing().email == request.auth.token.email));
+    }
+
+    // 3. Companies Catalog
+    match /companies/{companyId} {
+      allow get: if isValidId(companyId) && isActiveUser();
+      allow list: if isActiveUser() && existing().active in [true, false];
+      allow create: if isValidId(companyId)
+        && isAdmin()
+        && isValidCompany(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(companyId)
+        && isAdmin()
+        && isValidCompany(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(companyId) && isAdmin();
+    }
+
+    // 4. Mechanics Catalog
+    match /mechanics/{mechanicId} {
+      allow get: if isValidId(mechanicId) && isActiveUser();
+      allow list: if isActiveUser() && existing().active in [true, false];
+      allow create: if isValidId(mechanicId)
+        && isAdmin()
+        && isValidMechanic(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(mechanicId)
+        && isAdmin()
+        && isValidMechanic(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(mechanicId) && isAdmin();
+    }
+
+    // 5. Handovers (Passagem de Serviço)
+    match /handovers/{handoverId} {
+      allow get: if isValidId(handoverId) && isActiveUser();
+      allow list: if isActiveUser() && existing().approvalStatus in ['PENDENTE', 'APROVADO', 'REJEITADO'];
+
+      allow create: if isValidId(handoverId)
+        && isValidHandover(incoming())
+        && incoming().approvalStatus == 'PENDENTE'
+        && incoming().approvedByUid == ''
+        && incoming().approvedByName == ''
+        && incoming().approvedAtIso == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isActiveUser() && incoming().createdByUid == request.auth.uid) ||
+          (request.auth == null && incoming().createdByUid == 'public_form')
+        );
+
+      allow update: if isValidId(handoverId)
+        && isActiveUser()
+        && isValidHandover(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isApprover() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'approvalStatus', 'approvedByUid', 'approvedByName',
+              'approvalNote', 'approvedAtIso', 'auditFlagsCount', 'auditSummary', 'updatedAt'
+            ]) &&
+            incoming().approvedByUid == request.auth.uid
+          ) ||
+          isAdmin() ||
+          (
+            existing().createdByUid == request.auth.uid &&
+            existing().approvalStatus != 'APROVADO' &&
+            incoming().approvalStatus == 'PENDENTE' &&
+            incoming().approvedByUid == '' &&
+            incoming().approvedByName == '' &&
+            incoming().approvedAtIso == '' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'base', 'empresa', 'matricula', 'data',
+              'voo', 'tipoAc', 'origem', 'destino', 'posicao', 'combustivelKg',
+              'decolagem', 'tipoCheck', 'wo1', 'wo1Obs', 'wo2', 'wo2Obs',
+              'wo3', 'wo3Obs', 'wo4', 'wo4Obs', 'entradaReal', 'saidaReal',
+              'releaseNum', 'horaExtra', 'referencias',
+              'taskParabrisas', 'taskCalibragemRodas', 'taskOleoIdg', 'taskOleoMotores',
+              'taskOleoHidraulico', 'taskOleoApu', 'taskOxigenio', 'taskDespreservacao',
+              'materialEmbarcado', 'outrosServicos', 'pendenciasProximoTurno',
+              'serviceStage', 'whereStopped', 'nextResponsibleName', 'nextResponsibleCodImp',
+              'teamNames', 'teamCodes', 'durationMinutes', 'overtimeMinutes',
+              'totalManHoursMinutes', 'generatedText', 'approvalStatus',
+              'approvedByUid', 'approvedByName', 'approvalNote', 'approvedAtIso',
+              'auditFlagsCount', 'auditSummary', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(handoverId) && (
+        isAdmin() ||
+        (isActiveUser() && existing().createdByUid == request.auth.uid && existing().approvalStatus == 'PENDENTE')
+      );
+    }
+
+    // 6. Audit Logs
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isActiveUser();
+      allow list: if isActiveUser() && existing().handoverId is string && existing().handoverId.size() >= 1;
+      allow create: if isValidId(logId)
+        && isActiveUser()
+        && isValidAuditLog(incoming())
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/handovers/$(incoming().handoverId))
+        && (
+          incoming().action in ['CRIADO', 'EDITADO'] ||
+          (incoming().action in ['APROVADO', 'REJEITADO'] && isApprover())
+        );
+      allow update, delete: if false;
+    }
+  }
+}

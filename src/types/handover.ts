@@ -1,0 +1,163 @@
+export type UserRole = 'mecanico' | 'aprovador' | 'admin';
+
+export type TaskStatus = 'OK' | 'PEND' | 'N/A';
+
+export type ServiceStage = 'EM_ANDAMENTO' | 'AGUARDANDO_PECA' | 'PAUSADO' | 'CONCLUIDO';
+
+export type ApprovalStatus = 'PENDENTE' | 'APROVADO' | 'REJEITADO';
+
+export type AuditAction = 'CRIADO' | 'EDITADO' | 'APROVADO' | 'REJEITADO';
+
+export interface UserProfile {
+  uid: string;
+  displayName: string;
+  role: UserRole;
+  codImp: string;
+  base: string;
+  active: boolean;
+  email?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface PendingInvite {
+  id: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  codImp: string;
+  base: string;
+  createdByUid: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface CompanyItem {
+  id: string;
+  name: string;
+  code: string;
+  active: boolean;
+  hourlyRate: number;
+  createdByUid?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface MechanicItem {
+  id: string;
+  name: string;
+  codImp: string;
+  base: string;
+  active: boolean;
+  createdByUid?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface HandoverRecord {
+  id: string;
+  createdByUid: string;
+  createdByName: string;
+  base: string;
+  empresa: string;
+  matricula: string;
+  data: string;
+  voo: string;
+  tipoAc: string;
+  origem: string;
+  destino: string;
+  posicao: string;
+  combustivelKg: number;
+  decolagem: string;
+  tipoCheck: string;
+  wo1: string;
+  wo1Obs: string;
+  wo2: string;
+  wo2Obs: string;
+  wo3: string;
+  wo3Obs: string;
+  wo4: string;
+  wo4Obs: string;
+  entradaReal: string;
+  saidaReal: string;
+  releaseNum: string;
+  horaExtra: string;
+  referencias: string;
+  taskParabrisas: TaskStatus;
+  taskCalibragemRodas: TaskStatus;
+  taskOleoIdg: TaskStatus;
+  taskOleoMotores: TaskStatus;
+  taskOleoHidraulico: TaskStatus;
+  taskOleoApu: TaskStatus;
+  taskOxigenio: TaskStatus;
+  taskDespreservacao: TaskStatus;
+  materialEmbarcado: string;
+  outrosServicos: string;
+  pendenciasProximoTurno: string;
+  serviceStage: ServiceStage;
+  whereStopped: string;
+  nextResponsibleName: string;
+  nextResponsibleCodImp: string;
+  teamNames: string[];
+  teamCodes: string[];
+  durationMinutes: number;
+  overtimeMinutes: number;
+  totalManHoursMinutes: number;
+  generatedText: string;
+  approvalStatus: ApprovalStatus;
+  approvedByUid: string;
+  approvedByName: string;
+  approvalNote: string;
+  approvedAtIso: string;
+  auditFlagsCount: number;
+  auditSummary: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
+export interface AuditLog {
+  id: string;
+  handoverId: string;
+  actorUid: string;
+  actorName: string;
+  action: AuditAction;
+  note: string;
+  createdAt?: unknown;
+}
+
+export interface AuditIssue {
+  id: string;
+  severity: 'CRITICA' | 'ALERTA';
+  category: 'DUPLICIDADE' | 'CONFLITO_HORARIO' | 'DIVERGENCIA';
+  title: string;
+  description: string;
+  relatedHandoverId?: string;
+}
+
+export const FIELD_LIMITS = {
+  baseMax: 20,
+  empresaMax: 80,
+  matriculaMax: 20,
+  matriculaPattern: /^[A-Z0-9-]+$/,
+  datePattern: /^\d{4}-\d{2}-\d{2}$/,
+  timePattern: /^\d{2}:\d{2}$/,
+  vooMax: 20,
+  tipoAcMax: 30,
+  iataMax: 10,
+  posicaoMax: 20,
+  combustivelMax: 500000,
+  tipoCheckMax: 50,
+  woMax: 30,
+  woObsMax: 250,
+  releaseMax: 40,
+  referenciasMax: 500,
+  materialMax: 300,
+  outrosMax: 1500,
+  pendenciasMax: 1500,
+  whereStoppedMax: 500,
+  personNameMax: 100,
+  codImpMax: 10,
+  generatedTextMax: 6000,
+  approvalNoteMax: 500,
+  auditSummaryMax: 600,
+} as const;

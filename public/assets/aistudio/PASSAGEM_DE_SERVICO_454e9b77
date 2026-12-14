@@ -1,0 +1,34 @@
+PASSAGEM DE SERVIÇO – IMPACTO MNT,,,,,Empresas,Técnicos,Cód. IMP,Tarefa,Frase
+Preencha apenas as células amarelas.,,,,,EuroAtlantic,Alex Carlos Larrosa,154,Parabrisas,FEITO LIMPEZA EXTERNA DOS PARABRISAS OK
+DADOS DA AERONAVE / VOO,,,,,Atlas Air Inc,Alvaro da Silva Amorim,189,Calibragem rodas,FEITO CALIBRAGEM DAS RODAS DO MLG'S E NLG OK
+Base,,Empresa,,,Modern Transporte,Arthur Silveira Garcez,159,Óleo IDG,VERIFICADO NÍVEL DO ÓLEO DAS IDG'S OK
+Matrícula,,Data,,,Kalitta Air,Cássio Petrella da Silva,183,Óleo motores,VERIFICADO NÍVEL DO ÓLEO DOS MOTORES #01 E #02 OK
+Voo,,Tipo A/C,,,American Airlines,Claudio Jair da Silva,194,Óleo hidráulico,VERIFICADO NÍVEL DO ÓLEO DO SISTEMA HIDRÁULICO OK
+Origem,,Destino,,,Azul Linhas Aéreas,Cleber di Giovanni,153,Óleo APU,VERIFICADO NÍVEL DO ÓLEO DO APU OK
+Posição,,Combustível (kg),,,WFS Orbital,Diego Cezar Maciel Duarte,161,Oxigênio (pressão),VERIFICADO PRESSÃO DA GARRAFA DE OXIGÊNIO OK
+Decolagem (hh:mm),,Tipo de check,,,Delta Air Lines Inc,Edson de Jesus Almeida,181,Despreservação,CUMPRIDO TASKCARD DE DESPRESERVAÇÃO DA AERONAVE DEVIDO ASSUMIR VOO
+WO 1,,Observação,,,CMA CGM Air Cargo,Enildo Junior Bernardes,185,,
+WO 2,,Observação,,,United Airlines,Fabio dos Santos Nascimento,201,,
+WO 3,,Observação,,,Aeromexico,Franco Alcides Americo Pusceddu,190,,
+WO 4,,Observação,,,Avion Express,Jailson Francisco da Silva,193,,
+Entrada real (hh:mm),,Saída real (hh:mm),,,Korean Air Lines,João Soares Filho,180,,
+Release (nº),,Hora extra (hh:mm),,,,Jorge Assunção da Rosa,160,,
+Referências (AMM / PMA / AD / compliance),,,,,,Jorge Lira da Silveira,186,,
+,,,,,,Jorge Machado dos Santos,152,,
+TAREFAS DO CHECK (OK = feito · PEND = pendente · N/A = não se aplica),,,,,,Kesley de Souza Barbosa,182,,
+Parabrisas,,Calibragem rodas,,,,Lucas Lima dos Santos,200,,
+Óleo IDG,,Óleo motores,,,,Marcelo Blanch Nascimento,137,,
+Óleo hidráulico,,Óleo APU,,,,Marcondes Vitor Sobral,156,,
+Oxigênio (pressão),,Despreservação,,,,Nemercio Winter Alves da Silva,132,,
+Material embarcado (AKE),,,,,,Nestor Henrique de Carvalho Aguiar,48,,
+Outros serviços / observações,,,,,,Nilton Fantinelli Junior,203,,
+Pendências p/ próximo turno,,,,,,Pablo Mendes Silva,199,,
+,,,,,,Rafael Peter de Padua Gimenes,187,,
+EQUIPE,,,,,,Tiago Oliveira Santos,184,,
+Técnico,Nome,,Cód. IMP (automático),,,Verlan Rodrigo Barbosa Martins,188,,
+Técnico 1,,,,,,Emir de Oliveira Pires,195,,
+Técnico 2,,,,,,Paulo Mota de Araujo,198,,
+Técnico 3,,,,,,Adenilson Fernandes Cesar,202,,
+Técnico 4,,,,,,Ezequiel Martins de Moura,196,,
+,,,,,,Luiz Marcelo Coelho Pessoa,197,,
+TEXTO DA PASSAGEM (gerado automaticamente),,,,,,,,,

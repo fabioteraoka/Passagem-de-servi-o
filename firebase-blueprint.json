@@ -1,0 +1,200 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Operational profile and RBAC role for a system user (no PII).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["mecanico", "aprovador", "admin"] },
+        "codImp": { "type": "string", "maxLength": 10 },
+        "base": { "type": "string", "maxLength": 20 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "codImp", "base", "active", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII (email) readable only by owner or admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "PendingInvite": {
+      "title": "PendingInvite",
+      "description": "Admin-created role pre-assignment mapped by verified email.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "role": { "type": "string", "enum": ["mecanico", "aprovador", "admin"] },
+        "codImp": { "type": "string", "maxLength": 10 },
+        "base": { "type": "string", "maxLength": 20 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "displayName", "role", "codImp", "base", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "CompanyItem": {
+      "title": "CompanyItem",
+      "description": "Airline / client company catalog entry.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "code": { "type": "string", "maxLength": 15 },
+        "active": { "type": "boolean" },
+        "hourlyRate": { "type": "number" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "code", "active", "hourlyRate", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "MechanicItem": {
+      "title": "MechanicItem",
+      "description": "Mechanic roster item with Cód. IMP.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "codImp": { "type": "string", "minLength": 1, "maxLength": 10 },
+        "base": { "type": "string", "maxLength": 20 },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "codImp", "base", "active", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "HandoverRecord": {
+      "title": "HandoverRecord",
+      "description": "Aircraft maintenance shift handover record (Passagem de Serviço – IMPACTO MNT).",
+      "type": "object",
+      "properties": {
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "base": { "type": "string", "minLength": 2, "maxLength": 20 },
+        "empresa": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "matricula": { "type": "string", "minLength": 2, "maxLength": 20, "pattern": "^[A-Z0-9\\-]+$" },
+        "data": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "voo": { "type": "string", "maxLength": 20 },
+        "tipoAc": { "type": "string", "maxLength": 30 },
+        "origem": { "type": "string", "maxLength": 10 },
+        "destino": { "type": "string", "maxLength": 10 },
+        "posicao": { "type": "string", "maxLength": 20 },
+        "combustivelKg": { "type": "number" },
+        "decolagem": { "type": "string", "maxLength": 10 },
+        "tipoCheck": { "type": "string", "maxLength": 50 },
+        "wo1": { "type": "string", "maxLength": 30 },
+        "wo1Obs": { "type": "string", "maxLength": 250 },
+        "wo2": { "type": "string", "maxLength": 30 },
+        "wo2Obs": { "type": "string", "maxLength": 250 },
+        "wo3": { "type": "string", "maxLength": 30 },
+        "wo3Obs": { "type": "string", "maxLength": 250 },
+        "wo4": { "type": "string", "maxLength": 30 },
+        "wo4Obs": { "type": "string", "maxLength": 250 },
+        "entradaReal": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^\\d{2}:\\d{2}$" },
+        "saidaReal": { "type": "string", "minLength": 5, "maxLength": 5, "pattern": "^\\d{2}:\\d{2}$" },
+        "releaseNum": { "type": "string", "maxLength": 40 },
+        "horaExtra": { "type": "string", "maxLength": 5 },
+        "referencias": { "type": "string", "maxLength": 500 },
+        "taskParabrisas": { "type": "string", "enum": ["OK", "PEND", "N/A"] },
+        "taskCalibragemRodas": { "type": "string", "enum": ["OK", "PEND", "N/A"] },
+        "taskOleoIdg": { "type": "string", "enum": ["OK", "PEND", "N/A"] },
+        "taskOleoMotores": { "type": "string", "enum": ["OK", "PEND", "N/A"] },
+        "taskOleoHidraulico": { "type": "string", "enum": ["OK", "PEND", "N/A"] },
+        "taskOleoApu": { "type": "string", "enum": ["OK", "PEND", "N/A"] },
+        "taskOxigenio": { "type": "string", "enum": ["OK", "PEND", "N/A"] },
+        "taskDespreservacao": { "type": "string", "enum": ["OK", "PEND", "N/A"] },
+        "materialEmbarcado": { "type": "string", "maxLength": 300 },
+        "outrosServicos": { "type": "string", "maxLength": 1500 },
+        "pendenciasProximoTurno": { "type": "string", "maxLength": 1500 },
+        "serviceStage": { "type": "string", "enum": ["EM_ANDAMENTO", "AGUARDANDO_PECA", "PAUSADO", "CONCLUIDO"] },
+        "whereStopped": { "type": "string", "maxLength": 500 },
+        "nextResponsibleName": { "type": "string", "maxLength": 100 },
+        "nextResponsibleCodImp": { "type": "string", "maxLength": 10 },
+        "teamNames": { "type": "array" },
+        "teamCodes": { "type": "array" },
+        "durationMinutes": { "type": "number" },
+        "overtimeMinutes": { "type": "number" },
+        "totalManHoursMinutes": { "type": "number" },
+        "generatedText": { "type": "string", "maxLength": 6000 },
+        "approvalStatus": { "type": "string", "enum": ["PENDENTE", "APROVADO", "REJEITADO"] },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "approvedByName": { "type": "string", "maxLength": 100 },
+        "approvalNote": { "type": "string", "maxLength": 500 },
+        "approvedAtIso": { "type": "string", "maxLength": 40 },
+        "auditFlagsCount": { "type": "number" },
+        "auditSummary": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "createdByUid", "createdByName", "base", "empresa", "matricula", "data",
+        "voo", "tipoAc", "origem", "destino", "posicao", "combustivelKg",
+        "decolagem", "tipoCheck", "wo1", "wo1Obs", "wo2", "wo2Obs",
+        "wo3", "wo3Obs", "wo4", "wo4Obs", "entradaReal", "saidaReal",
+        "releaseNum", "horaExtra", "referencias",
+        "taskParabrisas", "taskCalibragemRodas", "taskOleoIdg", "taskOleoMotores",
+        "taskOleoHidraulico", "taskOleoApu", "taskOxigenio", "taskDespreservacao",
+        "materialEmbarcado", "outrosServicos", "pendenciasProximoTurno",
+        "serviceStage", "whereStopped", "nextResponsibleName", "nextResponsibleCodImp",
+        "teamNames", "teamCodes", "durationMinutes", "overtimeMinutes",
+        "totalManHoursMinutes", "generatedText", "approvalStatus",
+        "approvedByUid", "approvedByName", "approvalNote", "approvedAtIso",
+        "auditFlagsCount", "auditSummary", "createdAt", "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable approval and review audit trail.",
+      "type": "object",
+      "properties": {
+        "handoverId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "action": { "type": "string", "enum": ["CRIADO", "EDITADO", "APROVADO", "REJEITADO"] },
+        "note": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["handoverId", "actorUid", "actorName", "action", "note", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Operational user profiles and roles."
+    },
+    "/users/{userId}/private/{infoId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Isolated PII email per user."
+    },
+    "/pendingInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/PendingInvite" },
+      "description": "Pre-assigned roles created by administrators."
+    },
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/CompanyItem" },
+      "description": "Airline / customer companies."
+    },
+    "/mechanics/{mechanicId}": {
+      "schema": { "$ref": "#/entities/MechanicItem" },
+      "description": "Mechanics and Cód. IMP roster."
+    },
+    "/handovers/{handoverId}": {
+      "schema": { "$ref": "#/entities/HandoverRecord" },
+      "description": "Shift handover records."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable audit events for handovers."
+    }
+  }
+}
