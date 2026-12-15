@@ -362,11 +362,11 @@ export function HandoverFormView({
     setFormError(null);
 
     const cleanMatricula = draft.matricula.trim().toUpperCase();
-    if (!cleanMatricula || !FIELD_LIMITS.matriculaPattern.test(cleanMatricula)) {
-      setFormError('Informe uma Matrícula válida (apenas letras, números e hífen, ex: PR-XJA).');
+    if (!cleanMatricula || cleanMatricula.length < 2 || !FIELD_LIMITS.matriculaPattern.test(cleanMatricula)) {
+      setFormError('Informe uma Matrícula válida com pelo menos 2 caracteres (apenas letras, números e hífen, ex: PR-XJA).');
       return;
     }
-    if (!draft.empresa.trim()) {
+    if (!draft.empresa.trim() || draft.empresa.trim().length < 2) {
       setFormError('Selecione a Empresa / Companhia Aérea.');
       return;
     }

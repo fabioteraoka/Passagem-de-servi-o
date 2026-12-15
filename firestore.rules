@@ -48,28 +48,23 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isVerifiedSignedIn() &&
-        hasUserDoc(request.auth.uid) &&
-        getUserDoc(request.auth.uid).active == true &&
-        getUserDoc(request.auth.uid).role == 'admin'
+      return isVerifiedSignedIn() && (
+        request.auth.token.email == 'fteraoka.impacto@gmail.com' ||
+        (hasUserDoc(request.auth.uid) && getUserDoc(request.auth.uid).active == true && getUserDoc(request.auth.uid).role == 'admin')
       );
     }
 
     function isApprover() {
-      return isAdmin() || (
-        isVerifiedSignedIn() &&
-        hasUserDoc(request.auth.uid) &&
-        getUserDoc(request.auth.uid).active == true &&
-        getUserDoc(request.auth.uid).role == 'aprovador'
+      return isVerifiedSignedIn() && (
+        request.auth.token.email == 'fteraoka.impacto@gmail.com' ||
+        (hasUserDoc(request.auth.uid) && getUserDoc(request.auth.uid).active == true && getUserDoc(request.auth.uid).role in ['admin', 'aprovador'])
       );
     }
 
     function isActiveUser() {
-      return isBootstrappedAdmin() || (
-        isVerifiedSignedIn() &&
-        hasUserDoc(request.auth.uid) &&
-        getUserDoc(request.auth.uid).active == true
+      return isVerifiedSignedIn() && (
+        request.auth.token.email == 'fteraoka.impacto@gmail.com' ||
+        (hasUserDoc(request.auth.uid) && getUserDoc(request.auth.uid).active == true)
       );
     }
 
@@ -147,61 +142,43 @@ service cloud.firestore {
         && d.updatedAt is timestamp;
     }
 
-    function isValidTaskStatus(val) {
-      return val in ['OK', 'PEND', 'N/A'];
-    }
-
     function isValidHandoverKeys(d) {
-      return d.keys().hasAll([
-        'createdByUid', 'createdByName', 'base', 'empresa', 'matricula', 'data',
-        'voo', 'tipoAc', 'origem', 'destino', 'posicao', 'combustivelKg',
-        'decolagem', 'tipoCheck', 'wo1', 'wo1Obs', 'wo2', 'wo2Obs',
-        'wo3', 'wo3Obs', 'wo4', 'wo4Obs', 'entradaReal', 'saidaReal',
-        'releaseNum', 'horaExtra', 'referencias',
-        'taskParabrisas', 'taskCalibragemRodas', 'taskOleoIdg', 'taskOleoMotores',
-        'taskOleoHidraulico', 'taskOleoApu', 'taskOxigenio', 'taskDespreservacao',
-        'materialEmbarcado', 'outrosServicos', 'pendenciasProximoTurno',
-        'serviceStage', 'whereStopped', 'nextResponsibleName', 'nextResponsibleCodImp',
-        'teamNames', 'teamCodes', 'durationMinutes', 'overtimeMinutes',
-        'totalManHoursMinutes', 'generatedText', 'approvalStatus',
-        'approvedByUid', 'approvedByName', 'approvalNote', 'approvedAtIso',
-        'auditFlagsCount', 'auditSummary', 'createdAt', 'updatedAt'
-      ]) && d.keys().hasOnly([
-        'createdByUid', 'createdByName', 'base', 'empresa', 'matricula', 'data',
-        'voo', 'tipoAc', 'origem', 'destino', 'posicao', 'combustivelKg',
-        'decolagem', 'tipoCheck', 'wo1', 'wo1Obs', 'wo2', 'wo2Obs',
-        'wo3', 'wo3Obs', 'wo4', 'wo4Obs', 'entradaReal', 'saidaReal',
-        'releaseNum', 'horaExtra', 'referencias',
-        'taskParabrisas', 'taskCalibragemRodas', 'taskOleoIdg', 'taskOleoMotores',
-        'taskOleoHidraulico', 'taskOleoApu', 'taskOxigenio', 'taskDespreservacao',
-        'materialEmbarcado', 'outrosServicos', 'pendenciasProximoTurno',
-        'serviceStage', 'whereStopped', 'nextResponsibleName', 'nextResponsibleCodImp',
-        'teamNames', 'teamCodes', 'durationMinutes', 'overtimeMinutes',
-        'totalManHoursMinutes', 'generatedText', 'approvalStatus',
-        'approvedByUid', 'approvedByName', 'approvalNote', 'approvedAtIso',
-        'auditFlagsCount', 'auditSummary', 'createdAt', 'updatedAt'
-      ]);
+      return d.keys().size() == 57
+        && d.keys().hasAll([
+          'createdByUid', 'createdByName', 'base', 'empresa', 'matricula', 'data',
+          'voo', 'tipoAc', 'origem', 'destino', 'posicao', 'combustivelKg',
+          'decolagem', 'tipoCheck', 'wo1', 'wo1Obs', 'wo2', 'wo2Obs',
+          'wo3', 'wo3Obs', 'wo4', 'wo4Obs', 'entradaReal', 'saidaReal',
+          'releaseNum', 'horaExtra', 'referencias'
+        ])
+        && d.keys().hasAll([
+          'taskParabrisas', 'taskCalibragemRodas', 'taskOleoIdg', 'taskOleoMotores',
+          'taskOleoHidraulico', 'taskOleoApu', 'taskOxigenio', 'taskDespreservacao',
+          'materialEmbarcado', 'outrosServicos', 'pendenciasProximoTurno',
+          'serviceStage', 'whereStopped', 'nextResponsibleName', 'nextResponsibleCodImp',
+          'teamNames', 'teamCodes', 'durationMinutes', 'overtimeMinutes',
+          'totalManHoursMinutes', 'generatedText', 'approvalStatus',
+          'approvedByUid', 'approvedByName', 'approvalNote', 'approvedAtIso',
+          'auditFlagsCount', 'auditSummary', 'createdAt', 'updatedAt'
+        ]);
     }
 
-    function isValidHandoverFlight(d) {
-      return d.createdByUid is string && d.createdByUid.size() >= 1 && d.createdByUid.size() <= 128
+    function isValidHandoverPartA(d) {
+      return d.createdByUid is string && d.createdByUid.size() <= 128
         && d.createdByName is string && d.createdByName.size() >= 1 && d.createdByName.size() <= 100
         && d.base is string && d.base.size() >= 2 && d.base.size() <= 20
         && d.empresa is string && d.empresa.size() >= 2 && d.empresa.size() <= 80
-        && d.matricula is string && d.matricula.size() >= 2 && d.matricula.size() <= 20 && d.matricula.matches('^[A-Z0-9-]+$')
+        && d.matricula is string && d.matricula.size() <= 20 && d.matricula.matches('^[A-Z0-9-]{2,20}$')
         && d.data is string && d.data.size() == 10 && d.data.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && d.voo is string && d.voo.size() <= 20
         && d.tipoAc is string && d.tipoAc.size() <= 30
         && d.origem is string && d.origem.size() <= 10
         && d.destino is string && d.destino.size() <= 10
         && d.posicao is string && d.posicao.size() <= 20
-        && isNum(d.combustivelKg) && d.combustivelKg >= 0 && d.combustivelKg <= 500000
+        && d.combustivelKg is number && d.combustivelKg >= 0 && d.combustivelKg <= 500000
         && d.decolagem is string && d.decolagem.size() <= 10
-        && d.tipoCheck is string && d.tipoCheck.size() <= 50;
-    }
-
-    function isValidHandoverWosAndTimes(d) {
-      return d.wo1 is string && d.wo1.size() <= 30
+        && d.tipoCheck is string && d.tipoCheck.size() <= 50
+        && d.wo1 is string && d.wo1.size() <= 30
         && d.wo1Obs is string && d.wo1Obs.size() <= 250
         && d.wo2 is string && d.wo2.size() <= 30
         && d.wo2Obs is string && d.wo2Obs.size() <= 250
@@ -216,37 +193,30 @@ service cloud.firestore {
         && d.referencias is string && d.referencias.size() <= 500;
     }
 
-    function isValidHandoverTasks(d) {
-      return isValidTaskStatus(d.taskParabrisas)
-        && isValidTaskStatus(d.taskCalibragemRodas)
-        && isValidTaskStatus(d.taskOleoIdg)
-        && isValidTaskStatus(d.taskOleoMotores)
-        && isValidTaskStatus(d.taskOleoHidraulico)
-        && isValidTaskStatus(d.taskOleoApu)
-        && isValidTaskStatus(d.taskOxigenio)
-        && isValidTaskStatus(d.taskDespreservacao)
+    function isValidHandoverPartB(d) {
+      return [
+          d.taskParabrisas, d.taskCalibragemRodas, d.taskOleoIdg, d.taskOleoMotores,
+          d.taskOleoHidraulico, d.taskOleoApu, d.taskOxigenio, d.taskDespreservacao
+        ].hasOnly(['OK', 'PEND', 'N/A'])
         && d.materialEmbarcado is string && d.materialEmbarcado.size() <= 300
         && d.outrosServicos is string && d.outrosServicos.size() <= 1500
-        && d.pendenciasProximoTurno is string && d.pendenciasProximoTurno.size() <= 1500;
-    }
-
-    function isValidHandoverMeta(d) {
-      return d.serviceStage in ['EM_ANDAMENTO', 'AGUARDANDO_PECA', 'PAUSADO', 'CONCLUIDO']
+        && d.pendenciasProximoTurno is string && d.pendenciasProximoTurno.size() <= 1500
+        && d.serviceStage in ['EM_ANDAMENTO', 'AGUARDANDO_PECA', 'PAUSADO', 'CONCLUIDO']
         && d.whereStopped is string && d.whereStopped.size() <= 500
         && d.nextResponsibleName is string && d.nextResponsibleName.size() <= 100
         && d.nextResponsibleCodImp is string && d.nextResponsibleCodImp.size() <= 10
         && d.teamNames is list && d.teamNames.size() >= 1 && d.teamNames.size() <= 8 && d.teamNames[0] is string && d.teamNames[0].size() <= 100
         && d.teamCodes is list && d.teamCodes.size() >= 1 && d.teamCodes.size() <= 8 && d.teamCodes[0] is string && d.teamCodes[0].size() <= 10
-        && isNum(d.durationMinutes) && d.durationMinutes >= 0 && d.durationMinutes <= 1440
-        && isNum(d.overtimeMinutes) && d.overtimeMinutes >= 0 && d.overtimeMinutes <= 1440
-        && isNum(d.totalManHoursMinutes) && d.totalManHoursMinutes >= 0 && d.totalManHoursMinutes <= 20000
+        && d.durationMinutes is int && d.durationMinutes >= 0 && d.durationMinutes <= 1440
+        && d.overtimeMinutes is int && d.overtimeMinutes >= 0 && d.overtimeMinutes <= 1440
+        && d.totalManHoursMinutes is int && d.totalManHoursMinutes >= 0 && d.totalManHoursMinutes <= 20000
         && d.generatedText is string && d.generatedText.size() <= 6000
         && d.approvalStatus in ['PENDENTE', 'APROVADO', 'REJEITADO']
         && d.approvedByUid is string && d.approvedByUid.size() <= 128
         && d.approvedByName is string && d.approvedByName.size() <= 100
         && d.approvalNote is string && d.approvalNote.size() <= 500
         && d.approvedAtIso is string && d.approvedAtIso.size() <= 40
-        && isNum(d.auditFlagsCount) && d.auditFlagsCount >= 0 && d.auditFlagsCount <= 50
+        && d.auditFlagsCount is int && d.auditFlagsCount >= 0 && d.auditFlagsCount <= 50
         && d.auditSummary is string && d.auditSummary.size() <= 600
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
@@ -254,10 +224,8 @@ service cloud.firestore {
 
     function isValidHandover(d) {
       return isValidHandoverKeys(d)
-        && isValidHandoverFlight(d)
-        && isValidHandoverWosAndTimes(d)
-        && isValidHandoverTasks(d)
-        && isValidHandoverMeta(d);
+        && isValidHandoverPartA(d)
+        && isValidHandoverPartB(d);
     }
 
     function isValidAuditLog(d) {
@@ -454,8 +422,8 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          (isActiveUser() && incoming().createdByUid == request.auth.uid) ||
-          (request.auth == null && incoming().createdByUid == 'public_form')
+          (request.auth == null && incoming().createdByUid == 'public_form') ||
+          (isActiveUser() && incoming().createdByUid == request.auth.uid)
         );
 
       allow update: if isValidId(handoverId)
@@ -465,14 +433,6 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          (
-            isApprover() &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'approvalStatus', 'approvedByUid', 'approvedByName',
-              'approvalNote', 'approvedAtIso', 'auditFlagsCount', 'auditSummary', 'updatedAt'
-            ]) &&
-            incoming().approvedByUid == request.auth.uid
-          ) ||
           isAdmin() ||
           (
             existing().createdByUid == request.auth.uid &&
@@ -481,21 +441,16 @@ service cloud.firestore {
             incoming().approvedByUid == '' &&
             incoming().approvedByName == '' &&
             incoming().approvedAtIso == '' &&
+            incoming().createdByName == existing().createdByName &&
+            !incoming().diff(existing()).affectedKeys().hasAny(['createdByUid', 'createdByName', 'createdAt'])
+          ) ||
+          (
+            isApprover() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'base', 'empresa', 'matricula', 'data',
-              'voo', 'tipoAc', 'origem', 'destino', 'posicao', 'combustivelKg',
-              'decolagem', 'tipoCheck', 'wo1', 'wo1Obs', 'wo2', 'wo2Obs',
-              'wo3', 'wo3Obs', 'wo4', 'wo4Obs', 'entradaReal', 'saidaReal',
-              'releaseNum', 'horaExtra', 'referencias',
-              'taskParabrisas', 'taskCalibragemRodas', 'taskOleoIdg', 'taskOleoMotores',
-              'taskOleoHidraulico', 'taskOleoApu', 'taskOxigenio', 'taskDespreservacao',
-              'materialEmbarcado', 'outrosServicos', 'pendenciasProximoTurno',
-              'serviceStage', 'whereStopped', 'nextResponsibleName', 'nextResponsibleCodImp',
-              'teamNames', 'teamCodes', 'durationMinutes', 'overtimeMinutes',
-              'totalManHoursMinutes', 'generatedText', 'approvalStatus',
-              'approvedByUid', 'approvedByName', 'approvalNote', 'approvedAtIso',
-              'auditFlagsCount', 'auditSummary', 'updatedAt'
-            ])
+              'approvalStatus', 'approvedByUid', 'approvedByName',
+              'approvalNote', 'approvedAtIso', 'auditFlagsCount', 'auditSummary', 'updatedAt'
+            ]) &&
+            incoming().approvedByUid == request.auth.uid
           )
         );
 
@@ -532,20 +487,21 @@ service cloud.firestore {
         && incoming().handoverId == summaryId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/handovers/$(summaryId))
+        && incoming().createdByUid == get(/databases/$(database)/documents/handovers/$(summaryId)).data.createdByUid
+        && incoming().approvalStatus == get(/databases/$(database)/documents/handovers/$(summaryId)).data.approvalStatus
         && (
           (
             incoming().approvalStatus == 'PENDENTE'
-            && existsAfter(/databases/$(database)/documents/handovers/$(summaryId))
             && (
-              (isActiveUser() && incoming().createdByUid == request.auth.uid) ||
-              (request.auth == null && incoming().createdByUid == 'public_form')
+              (request.auth == null && incoming().createdByUid == 'public_form') ||
+              (request.auth != null && isActiveUser() && incoming().createdByUid == request.auth.uid)
             )
           ) ||
           (
-            isActiveUser()
-            && exists(/databases/$(database)/documents/handovers/$(summaryId))
+            request.auth != null
+            && isActiveUser()
             && incoming().approvalStatus in ['PENDENTE', 'APROVADO']
-            && incoming().approvalStatus == get(/databases/$(database)/documents/handovers/$(summaryId)).data.approvalStatus
           )
         );
 

@@ -331,56 +331,84 @@ function buildValidatedPayload(
 ) {
   const durationMinutes = computeDurationMinutes(draft.entradaReal, draft.saidaReal);
   const overtimeMinutes = parseOvertimeMinutes(draft.horaExtra);
-  const cleanTeamNames = draft.teamNames
-    .map((n) => sanitizeString(n, FIELD_LIMITS.personNameMax))
-    .filter(Boolean)
+  const teamPairs = draft.teamNames
+    .map((n, idx) => ({
+      name: sanitizeString(n, FIELD_LIMITS.personNameMax),
+      code: sanitizeString(draft.teamCodes[idx] || '-', FIELD_LIMITS.codImpMax) || '-',
+    }))
+    .filter((p) => p.name.length > 0)
     .slice(0, 8);
-  const cleanTeamCodes = draft.teamCodes
-    .map((c) => sanitizeString(c, FIELD_LIMITS.codImpMax))
-    .slice(0, cleanTeamNames.length);
 
-  if (cleanTeamNames.length === 0) {
+  if (teamPairs.length === 0) {
     throw new Error('Selecione pelo menos 1 técnico na equipe.');
+  }
+
+  const cleanTeamNames = teamPairs.map((p) => p.name);
+  const cleanTeamCodes = teamPairs.map((p) => p.code);
+
+  const cleanBase = sanitizeString((draft.base || '').toUpperCase(), FIELD_LIMITS.baseMax);
+  const cleanEmpresa = sanitizeString(draft.empresa || '', FIELD_LIMITS.empresaMax);
+  const cleanMatricula = sanitizeString((draft.matricula || '').toUpperCase(), FIELD_LIMITS.matriculaMax);
+  const cleanData = sanitizeString(draft.data || '', 10);
+  const cleanEntrada = sanitizeString(draft.entradaReal || '', 5);
+  const cleanSaida = sanitizeString(draft.saidaReal || '', 5);
+
+  if (cleanBase.length < 2) {
+    throw new Error('Informe a Base operacional com pelo menos 2 caracteres (ex: GRU).');
+  }
+  if (cleanEmpresa.length < 2) {
+    throw new Error('Selecione uma Empresa / Companhia Aérea válida.');
+  }
+  if (cleanMatricula.length < 2 || !FIELD_LIMITS.matriculaPattern.test(cleanMatricula)) {
+    throw new Error('Informe uma Matrícula válida com pelo menos 2 caracteres (apenas letras, números e hífen).');
+  }
+  if (!FIELD_LIMITS.datePattern.test(cleanData)) {
+    throw new Error('Informe uma Data válida no formato AAAA-MM-DD.');
+  }
+  if (!FIELD_LIMITS.timePattern.test(cleanEntrada) || !FIELD_LIMITS.timePattern.test(cleanSaida)) {
+    throw new Error('Preencha Entrada real e Saída real no formato HH:MM.');
   }
 
   const totalManHoursMinutes = durationMinutes * cleanTeamNames.length;
   const normalizedDraft: HandoverDraft = {
     ...draft,
-    base: sanitizeString(draft.base.toUpperCase(), FIELD_LIMITS.baseMax),
-    empresa: sanitizeString(draft.empresa, FIELD_LIMITS.empresaMax),
-    matricula: sanitizeString(draft.matricula.toUpperCase(), FIELD_LIMITS.matriculaMax),
-    voo: sanitizeString(draft.voo.toUpperCase(), FIELD_LIMITS.vooMax),
-    tipoAc: sanitizeString(draft.tipoAc.toUpperCase(), FIELD_LIMITS.tipoAcMax),
-    origem: sanitizeString(draft.origem.toUpperCase(), FIELD_LIMITS.iataMax),
-    destino: sanitizeString(draft.destino.toUpperCase(), FIELD_LIMITS.iataMax),
-    posicao: sanitizeString(draft.posicao.toUpperCase(), FIELD_LIMITS.posicaoMax),
+    base: cleanBase,
+    empresa: cleanEmpresa,
+    matricula: cleanMatricula,
+    data: cleanData,
+    voo: sanitizeString((draft.voo || '').toUpperCase(), FIELD_LIMITS.vooMax),
+    tipoAc: sanitizeString((draft.tipoAc || '').toUpperCase(), FIELD_LIMITS.tipoAcMax),
+    origem: sanitizeString((draft.origem || '').toUpperCase(), FIELD_LIMITS.iataMax),
+    destino: sanitizeString((draft.destino || '').toUpperCase(), FIELD_LIMITS.iataMax),
+    posicao: sanitizeString((draft.posicao || '').toUpperCase(), FIELD_LIMITS.posicaoMax),
     combustivelKg: Math.max(0, Math.min(FIELD_LIMITS.combustivelMax, Number(draft.combustivelKg) || 0)),
-    decolagem: sanitizeString(draft.decolagem, 10),
-    tipoCheck: sanitizeString(draft.tipoCheck, FIELD_LIMITS.tipoCheckMax),
-    wo1: sanitizeString(draft.wo1, FIELD_LIMITS.woMax),
-    wo1Obs: sanitizeString(draft.wo1Obs, FIELD_LIMITS.woObsMax),
-    wo2: sanitizeString(draft.wo2, FIELD_LIMITS.woMax),
-    wo2Obs: sanitizeString(draft.wo2Obs, FIELD_LIMITS.woObsMax),
-    wo3: sanitizeString(draft.wo3, FIELD_LIMITS.woMax),
-    wo3Obs: sanitizeString(draft.wo3Obs, FIELD_LIMITS.woObsMax),
-    wo4: sanitizeString(draft.wo4, FIELD_LIMITS.woMax),
-    wo4Obs: sanitizeString(draft.wo4Obs, FIELD_LIMITS.woObsMax),
-    entradaReal: sanitizeString(draft.entradaReal, 5),
-    saidaReal: sanitizeString(draft.saidaReal, 5),
-    releaseNum: sanitizeString(draft.releaseNum, FIELD_LIMITS.releaseMax),
-    horaExtra: sanitizeString(draft.horaExtra, 5),
-    referencias: sanitizeString(draft.referencias, FIELD_LIMITS.referenciasMax),
-    materialEmbarcado: sanitizeString(draft.materialEmbarcado, FIELD_LIMITS.materialMax),
-    outrosServicos: sanitizeString(draft.outrosServicos, FIELD_LIMITS.outrosMax),
-    pendenciasProximoTurno: sanitizeString(draft.pendenciasProximoTurno, FIELD_LIMITS.pendenciasMax),
-    whereStopped: sanitizeString(draft.whereStopped, FIELD_LIMITS.whereStoppedMax),
-    nextResponsibleName: sanitizeString(draft.nextResponsibleName, FIELD_LIMITS.personNameMax),
-    nextResponsibleCodImp: sanitizeString(draft.nextResponsibleCodImp, FIELD_LIMITS.codImpMax),
+    decolagem: sanitizeString(draft.decolagem || '', 10),
+    tipoCheck: sanitizeString(draft.tipoCheck || '', FIELD_LIMITS.tipoCheckMax),
+    wo1: sanitizeString(draft.wo1 || '', FIELD_LIMITS.woMax),
+    wo1Obs: sanitizeString(draft.wo1Obs || '', FIELD_LIMITS.woObsMax),
+    wo2: sanitizeString(draft.wo2 || '', FIELD_LIMITS.woMax),
+    wo2Obs: sanitizeString(draft.wo2Obs || '', FIELD_LIMITS.woObsMax),
+    wo3: sanitizeString(draft.wo3 || '', FIELD_LIMITS.woMax),
+    wo3Obs: sanitizeString(draft.wo3Obs || '', FIELD_LIMITS.woObsMax),
+    wo4: sanitizeString(draft.wo4 || '', FIELD_LIMITS.woMax),
+    wo4Obs: sanitizeString(draft.wo4Obs || '', FIELD_LIMITS.woObsMax),
+    entradaReal: cleanEntrada,
+    saidaReal: cleanSaida,
+    releaseNum: sanitizeString(draft.releaseNum || '', FIELD_LIMITS.releaseMax),
+    horaExtra: sanitizeString(draft.horaExtra || '', 5),
+    referencias: sanitizeString(draft.referencias || '', FIELD_LIMITS.referenciasMax),
+    materialEmbarcado: sanitizeString(draft.materialEmbarcado || '', FIELD_LIMITS.materialMax),
+    outrosServicos: sanitizeString(draft.outrosServicos || '', FIELD_LIMITS.outrosMax),
+    pendenciasProximoTurno: sanitizeString(draft.pendenciasProximoTurno || '', FIELD_LIMITS.pendenciasMax),
+    whereStopped: sanitizeString(draft.whereStopped || '', FIELD_LIMITS.whereStoppedMax),
+    nextResponsibleName: sanitizeString(draft.nextResponsibleName || '', FIELD_LIMITS.personNameMax),
+    nextResponsibleCodImp: sanitizeString(draft.nextResponsibleCodImp || '', FIELD_LIMITS.codImpMax),
     teamNames: cleanTeamNames,
     teamCodes: cleanTeamCodes.map((c) => c || '-'),
   };
 
   const generatedText = generateHandoverText(normalizedDraft);
+  const safeFlags = Math.max(0, Math.min(50, Math.round(Number(auditFlagsCount) || 0)));
 
   return {
     ...normalizedDraft,
@@ -388,8 +416,8 @@ function buildValidatedPayload(
     overtimeMinutes,
     totalManHoursMinutes,
     generatedText,
-    auditFlagsCount: Math.max(0, Math.min(50, auditFlagsCount)),
-    auditSummary: sanitizeString(auditSummary, FIELD_LIMITS.auditSummaryMax),
+    auditFlagsCount: safeFlags,
+    auditSummary: sanitizeString(auditSummary || '', FIELD_LIMITS.auditSummaryMax),
   };
 }
 
@@ -428,19 +456,20 @@ export async function createHandover(
   auditSummary: string
 ): Promise<string> {
   const handoverId = generateDocId('ps');
-  const path = `handovers/${handoverId}`;
-  try {
-    const payload = buildValidatedPayload(draft, auditFlagsCount, auditSummary);
-    const createdByUid = user ? user.uid : 'public_form';
-    const createdByName = user
-      ? sanitizeString(user.displayName, FIELD_LIMITS.personNameMax)
-      : sanitizeString(
-          `${payload.teamNames[0]} (IMP ${payload.teamCodes[0] || '-'})`,
-          FIELD_LIMITS.personNameMax
-        );
+  const handoverPath = `handovers/${handoverId}`;
+  const summaryPath = `publicHandoverSummaries/${handoverId}`;
 
-    const batch = writeBatch(db);
-    batch.set(doc(db, 'handovers', handoverId), {
+  const payload = buildValidatedPayload(draft, auditFlagsCount, auditSummary);
+  const createdByUid = user ? user.uid : 'public_form';
+  const createdByName = user
+    ? sanitizeString(user.displayName || 'Técnico', FIELD_LIMITS.personNameMax) || 'Técnico'
+    : sanitizeString(
+        `${payload.teamNames[0]} (IMP ${payload.teamCodes[0] || '-'})`,
+        FIELD_LIMITS.personNameMax
+      ) || 'Formulário Público';
+
+  try {
+    await setDoc(doc(db, 'handovers', handoverId), {
       createdByUid,
       createdByName,
       ...payload,
@@ -452,21 +481,28 @@ export async function createHandover(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, handoverPath);
+  }
 
-    batch.set(doc(db, 'publicHandoverSummaries', handoverId), {
+  try {
+    await setDoc(doc(db, 'publicHandoverSummaries', handoverId), {
       ...buildPublicSummaryFields(handoverId, createdByUid, payload, 'PENDENTE'),
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, summaryPath);
+  }
 
-    await batch.commit();
-
-    if (user) {
-      const logId = generateDocId('log');
+  if (user) {
+    const logId = generateDocId('log');
+    const logPath = `auditLogs/${logId}`;
+    try {
       await setDoc(doc(db, 'auditLogs', logId), {
         handoverId,
         actorUid: user.uid,
-        actorName: sanitizeString(user.displayName, 100),
+        actorName: sanitizeString(user.displayName || 'Técnico', 100) || 'Técnico',
         action: 'CRIADO' as AuditAction,
         note: sanitizeString(
           `Passagem criada (${payload.matricula} · ${payload.empresa})`,
@@ -474,12 +510,12 @@ export async function createHandover(
         ),
         createdAt: serverTimestamp(),
       });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, logPath);
     }
-
-    return handoverId;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
   }
+
+  return handoverId;
 }
 
 export async function updateHandoverRecord(
@@ -518,21 +554,19 @@ export async function updateHandoverRecord(
       (handoverSnap.data() as { createdByUid?: string } | undefined)?.createdByUid ||
       actor.uid;
 
-    const batch = writeBatch(db);
-    batch.update(handoverRef, updateData);
+    await updateDoc(handoverRef, updateData);
     if (summarySnap.exists()) {
-      batch.update(summaryRef, {
+      await updateDoc(summaryRef, {
         ...buildPublicSummaryFields(handoverId, createdByUid, payload, currentApproval),
         updatedAt: serverTimestamp(),
       });
     } else if (currentApproval !== 'REJEITADO') {
-      batch.set(summaryRef, {
+      await setDoc(summaryRef, {
         ...buildPublicSummaryFields(handoverId, createdByUid, payload, currentApproval),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     }
-    await batch.commit();
 
     const logId = generateDocId('log');
     await setDoc(doc(db, 'auditLogs', logId), {
