@@ -76,6 +76,9 @@ Qualquer mecânico ou ajudante pode acessar diretamente a tela inicial pelo celu
 6. **Consultar Turnos da Base (Sem Login)**:
    - Na mesma tela pública inicial, a aba **Consultar Turnos da Base** permite que qualquer mecânico consulte os resumos finais das passagens anteriores mesmo sem estar logado (ideal ao retornar de folga).
    - Filtre por **Base**, **Intervalo de Dias** (com atalhos rápidos como *Hoje*, *Últimos 3/7/15 dias*), **Empresa**, **Quem atendeu** (nome/Cód. IMP para contato) e busca por texto/matrícula/voo, sem expor dados comerciais ou internos de gestão.
+7. **Importar Texto da Passagem (Copiar e Colar com Análise)**:
+   - No topo do formulário de nova passagem (tanto no modo público quanto autenticado), há uma área para colar textos recebidos via WhatsApp/OS (ex.: `OS`, `DATA`, `MATRÍCULA`, `A/C`, `VOO`, `ORIG/DEST`, `COMB KG`, `POUSO/DECOLOU`, `CHECK`, `REPORT/ACTION`, `TEC` com horários/`HE`, `OLEO`, `HILs`).
+   - O sistema analisa o texto antes de preencher: valida datas, coerência de horários do turno com pouso/decolagem, extrai hora extra (`HE`), identifica tarefas de óleo e aponta nomes ambíguos na equipe (ex.: múltiplos mecânicos com o mesmo primeiro nome) para seleção rápida sem risco de erro.
 
 ---
 
