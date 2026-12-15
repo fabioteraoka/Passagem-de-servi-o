@@ -76,13 +76,10 @@ Qualquer mecânico ou ajudante pode acessar diretamente a tela inicial pelo celu
 6. **Consultar Turnos da Base (Sem Login)**:
    - Na mesma tela pública inicial, a aba **Consultar Turnos da Base** permite que qualquer mecânico consulte os resumos finais das passagens anteriores mesmo sem estar logado (ideal ao retornar de folga).
    - Filtre por **Base**, **Intervalo de Dias** (com atalhos rápidos como *Hoje*, *Últimos 3/7/15 dias*), **Empresa**, **Quem atendeu** (nome/Cód. IMP para contato) e busca por texto/matrícula/voo, sem expor dados comerciais ou internos de gestão.
-7. **Importar Texto da Passagem (Copiar e Colar com Análise)**:
-   - No topo do formulário de nova passagem (tanto no modo público quanto autenticado), há uma área para colar textos recebidos via WhatsApp/OS (ex.: `OS`, `DATA`, `MATRÍCULA`, `A/C`, `VOO`, `ORIG/DEST`, `COMB KG`, `POUSO/DECOLOU`, `CHECK`, `REPORT/ACTION`, `TEC` com horários/`HE`, `OLEO`, `HILs`).
-   - O sistema analisa o texto antes de preencher: valida datas, coerência de horários do turno com pouso/decolagem, extrai hora extra (`HE`), identifica tarefas de óleo e aponta nomes ambíguos na equipe (ex.: múltiplos mecânicos com o mesmo primeiro nome) para seleção rápida sem risco de erro.
 
 ---
 
-### 2.2 Painel Base & Turnos (Continuidade Operacional)
+### 2.2 Painel Base & Turnos (Área Logada e Autorizada)
 
 Após fazer login com Google e ter o acesso liberado pelo administrador, a equipe visualiza toda a operação da base em um só lugar.
 
@@ -94,6 +91,9 @@ Após fazer login com Google e ter o acesso liberado pelo administrador, a equip
   - Destaca automaticamente todas as aeronaves cujo serviço ainda não foi concluído (`EM_ANDAMENTO`, `AGUARDANDO_PECA`, `PAUSADO`).
   - Mostra exatamente **onde parou** e **quem assume o próximo turno**.
   - Botão **Continuar Serviço**: abre um novo lançamento já pré-preenchido com base, empresa, matrícula, voo, tipo A/C, posição, WOs, referências e pendências herdadas do turno anterior.
+- **Importar Texto da Passagem (Exclusivo para Usuários Logados e Autorizados)**:
+  - Na aba **Importar Texto** do painel autenticado, é possível colar textos recebidos via WhatsApp/OS (ex.: `OS`, `DATA`, `MATRÍCULA`, `A/C`, `VOO`, `ORIG/DEST`, `COMB KG`, `POUSO/DECOLOU`, `CHECK`, `REPORT/ACTION`, `TEC` com horários/`HE`, `OLEO`, `HILs`).
+  - O sistema analisa o texto antes de preencher: valida datas, coerência de horários do turno com pouso/decolagem, extrai hora extra (`HE`), identifica tarefas de óleo, aponta nomes ambíguos na equipe para confirmação e envia os dados direto para o formulário sem poluir a tela de preenchimento.
 - **Filtros rápidos e busca**:
   - Busca instantânea por matrícula, voo, WO, release, mecânico ou Cód. IMP.
   - Filtros combináveis por **Base**, **Empresa**, **Situação do Serviço** e **Status de Auditoria**.

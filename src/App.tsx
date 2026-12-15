@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  ClipboardPaste,
   Copy,
   LogIn,
   LogOut,
@@ -18,6 +19,7 @@ import { db, handleFirestoreError, OperationType } from './firebase';
 import { useAuth } from './context/AuthContext';
 import { BaseBoardView } from './components/BaseBoardView';
 import { HandoverFormView } from './components/HandoverFormView';
+import { ImportHandoverView } from './components/ImportHandoverView';
 import { ApprovalQueueView } from './components/ApprovalQueueView';
 import { ReportsAndDashboardView } from './components/ReportsAndDashboardView';
 import { AdminManagementView } from './components/AdminManagementView';
@@ -36,7 +38,7 @@ import {
 } from './services/firestoreService';
 import { HandoverDraft } from './utils/handoverLogic';
 
-type AppTab = 'BASE' | 'FORM' | 'AUDITORIA' | 'RELATORIOS' | 'ADMIN';
+type AppTab = 'BASE' | 'FORM' | 'IMPORTAR' | 'AUDITORIA' | 'RELATORIOS' | 'ADMIN';
 type PublicTab = 'FORM' | 'CONSULTA';
 
 export default function App() {
@@ -68,6 +70,7 @@ export default function App() {
   const [continuationTemplate, setContinuationTemplate] = useState<Partial<HandoverDraft> | null>(
     null
   );
+  const [importedNotice, setImportedNotice] = useState<string | null>(null);
   const [inspectingRecord, setInspectingRecord] = useState<HandoverRecord | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [publicTab, setPublicTab] = useState<PublicTab>('FORM');
@@ -411,18 +414,21 @@ export default function App() {
   const handleOpenNewForm = () => {
     setEditingRecord(null);
     setContinuationTemplate(null);
+    setImportedNotice(null);
     setActiveTab('FORM');
   };
 
   const handleContinueFrom = (template: Partial<HandoverDraft>) => {
     setEditingRecord(null);
     setContinuationTemplate(template);
+    setImportedNotice(null);
     setActiveTab('FORM');
   };
 
   const handleEditRecord = (record: HandoverRecord) => {
     setInspectingRecord(null);
     setContinuationTemplate(null);
+    setImportedNotice(null);
     setEditingRecord(record);
     setActiveTab('FORM');
   };
@@ -450,6 +456,12 @@ export default function App() {
       label: 'Nova Passagem',
       shortLabel: 'Lançar',
       icon: <Plus className="w-5 h-5" />,
+    },
+    {
+      id: 'IMPORTAR',
+      label: 'Importar Texto',
+      shortLabel: 'Importar',
+      icon: <ClipboardPaste className="w-5 h-5" />,
     },
     ...(canValidate
       ? [
@@ -483,6 +495,8 @@ export default function App() {
       ? editingRecord
         ? 'Editar Passagem de Serviço'
         : 'Nova Passagem de Serviço'
+      : activeTab === 'IMPORTAR'
+      ? 'Importar Texto da Passagem'
       : activeTab === 'AUDITORIA'
       ? 'Auditoria de Duplicidades e Aprovação'
       : activeTab === 'RELATORIOS'
@@ -628,16 +642,34 @@ export default function App() {
               existingHandovers={handovers}
               editingRecord={editingRecord}
               continuationTemplate={continuationTemplate}
+              importedNotice={importedNotice}
               onCancel={() => {
                 setEditingRecord(null);
                 setContinuationTemplate(null);
+                setImportedNotice(null);
                 setActiveTab('BASE');
               }}
               onSaved={(msg) => {
                 setEditingRecord(null);
                 setContinuationTemplate(null);
+                setImportedNotice(null);
                 setActiveTab('BASE');
                 showToast(msg);
+              }}
+            />
+          )}
+
+          {activeTab === 'IMPORTAR' && (
+            <ImportHandoverView
+              bases={bases}
+              companies={companies}
+              mechanics={mechanics}
+              onApplyToForm={(patch, msg) => {
+                setEditingRecord(null);
+                setContinuationTemplate(patch);
+                setImportedNotice(msg);
+                setActiveTab('FORM');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
             />
           )}
