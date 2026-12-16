@@ -8,6 +8,7 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  Timestamp,
   updateDoc,
   where,
   writeBatch,
@@ -26,6 +27,8 @@ import {
   MechanicItem,
   PendingInvite,
   PublicHandoverSummary,
+  ServiceStage,
+  TaskStatus,
   UserProfile,
   UserRole,
 } from '../types/handover';
@@ -442,6 +445,16 @@ function buildValidatedPayload(
       ? draft.billable
       : 'SIM';
 
+  const safeTask = (val: unknown): TaskStatus =>
+    val === 'OK' || val === 'PEND' || val === 'N/A' ? val : 'N/A';
+  const safeStage = (val: unknown): ServiceStage =>
+    val === 'EM_ANDAMENTO' ||
+    val === 'AGUARDANDO_PECA' ||
+    val === 'PAUSADO' ||
+    val === 'CONCLUIDO'
+      ? val
+      : 'CONCLUIDO';
+
   const normalizedDraft: HandoverDraft = {
     base: cleanBase,
     empresa: cleanEmpresa,
@@ -468,18 +481,18 @@ function buildValidatedPayload(
     releaseNum: sanitizeString(draft.releaseNum || '', FIELD_LIMITS.releaseMax),
     horaExtra: normalizedHoraExtra,
     referencias: sanitizeString(draft.referencias || '', FIELD_LIMITS.referenciasMax),
-    taskParabrisas: draft.taskParabrisas,
-    taskCalibragemRodas: draft.taskCalibragemRodas,
-    taskOleoIdg: draft.taskOleoIdg,
-    taskOleoMotores: draft.taskOleoMotores,
-    taskOleoHidraulico: draft.taskOleoHidraulico,
-    taskOleoApu: draft.taskOleoApu,
-    taskOxigenio: draft.taskOxigenio,
-    taskDespreservacao: draft.taskDespreservacao,
+    taskParabrisas: safeTask(draft.taskParabrisas),
+    taskCalibragemRodas: safeTask(draft.taskCalibragemRodas),
+    taskOleoIdg: safeTask(draft.taskOleoIdg),
+    taskOleoMotores: safeTask(draft.taskOleoMotores),
+    taskOleoHidraulico: safeTask(draft.taskOleoHidraulico),
+    taskOleoApu: safeTask(draft.taskOleoApu),
+    taskOxigenio: safeTask(draft.taskOxigenio),
+    taskDespreservacao: safeTask(draft.taskDespreservacao),
     materialEmbarcado: sanitizeString(draft.materialEmbarcado || '', FIELD_LIMITS.materialMax),
     outrosServicos: sanitizeString(draft.outrosServicos || '', FIELD_LIMITS.outrosMax),
     pendenciasProximoTurno: sanitizeString(draft.pendenciasProximoTurno || '', FIELD_LIMITS.pendenciasMax),
-    serviceStage: draft.serviceStage,
+    serviceStage: safeStage(draft.serviceStage),
     whereStopped: sanitizeString(draft.whereStopped || '', FIELD_LIMITS.whereStoppedMax),
     nextResponsibleName: sanitizeString(draft.nextResponsibleName || '', FIELD_LIMITS.personNameMax),
     nextResponsibleCodImp: sanitizeString(draft.nextResponsibleCodImp || '', FIELD_LIMITS.codImpMax),
@@ -498,7 +511,10 @@ function buildValidatedPayload(
     reportSummaryOverride: sanitizeString(draft.reportSummaryOverride || '', FIELD_LIMITS.reportSummaryMax),
   };
 
-  const generatedText = generateHandoverText(normalizedDraft);
+  const generatedText = sanitizeString(
+    generateHandoverText(normalizedDraft),
+    FIELD_LIMITS.generatedTextMax
+  );
   const safeFlags = Math.max(0, Math.min(50, Math.round(Number(auditFlagsCount) || 0)));
 
   return {
@@ -644,13 +660,15 @@ export async function updateHandoverRecord(
     }
 
     const createdByUid =
-      typeof existingData.createdByUid === 'string'
+      typeof existingData.createdByUid === 'string' && existingData.createdByUid.length > 0
         ? existingData.createdByUid
         : actor.uid;
     const rawCreatedByName =
       typeof existingData.createdByName === 'string' ? existingData.createdByName : '';
     const createdByName =
-      rawCreatedByName.trim().length >= 1
+      rawCreatedByName.trim().length >= 1 && rawCreatedByName.length <= FIELD_LIMITS.personNameMax
+        ? rawCreatedByName
+        : rawCreatedByName.trim().length >= 1
         ? sanitizeString(rawCreatedByName, FIELD_LIMITS.personNameMax)
         : sanitizeString(actor.displayName || actor.email || 'Técnico', FIELD_LIMITS.personNameMax) ||
           'Técnico';
@@ -688,12 +706,15 @@ export async function updateHandoverRecord(
               : '',
         };
 
+    const existingCreatedAt =
+      existingData.createdAt instanceof Timestamp ? existingData.createdAt : serverTimestamp();
+
     await setDoc(handoverRef, {
       createdByUid,
       createdByName,
       ...payload,
       ...approvalFields,
-      createdAt: existingData.createdAt ?? serverTimestamp(),
+      createdAt: existingCreatedAt,
       updatedAt: serverTimestamp(),
     });
 
@@ -710,7 +731,10 @@ export async function updateHandoverRecord(
             payload,
             currentApproval
           ),
-          createdAt: existingSummary.createdAt ?? serverTimestamp(),
+          createdAt:
+            existingSummary.createdAt instanceof Timestamp
+              ? existingSummary.createdAt
+              : serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
       } else if (currentApproval !== 'REJEITADO') {

@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import { doc, getDoc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
 import { BOOTSTRAPPED_ADMIN_EMAIL } from '../data/catalogDefaults';
 import { UserProfile } from '../types/handover';
@@ -109,12 +109,33 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (user) => {
+    let unsubscribeProfile: (() => void) | null = null;
+
+    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+      if (unsubscribeProfile) {
+        unsubscribeProfile();
+        unsubscribeProfile = null;
+      }
+
       setFirebaseUser(user);
       setAuthError(null);
       if (user) {
         try {
           await syncUserProfile(user);
+          unsubscribeProfile = onSnapshot(
+            doc(db, 'users', user.uid),
+            (snap) => {
+              if (!snap.exists()) return;
+              const liveData = snap.data() as UserProfile;
+              setProfile((prev) => ({
+                ...liveData,
+                email: prev?.email || user.email || '',
+              }));
+            },
+            () => {
+              // Keep existing synced profile if snapshot listener fails transiently
+            }
+          );
         } catch (err) {
           setAuthError(err instanceof Error ? err.message : 'Erro ao carregar perfil.');
         }
@@ -123,7 +144,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       setAuthReady(true);
     });
-    return unsubscribe;
+
+    return () => {
+      if (unsubscribeProfile) {
+        unsubscribeProfile();
+      }
+      unsubscribeAuth();
+    };
   }, [syncUserProfile]);
 
   const signInWithGoogle = useCallback(async () => {

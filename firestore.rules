@@ -482,22 +482,30 @@ service cloud.firestore {
           ) ||
           (
             isValidHandover(incoming())
-            && incoming().createdByUid == existing().createdByUid
-            && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
             && incoming().updatedAt == request.time
             && (
               (
                 existing().createdByUid == request.auth.uid &&
+                incoming().createdByUid == existing().createdByUid &&
+                ((!('createdAt' in existing()) || !(existing().createdAt is timestamp))
+                  ? incoming().createdAt == request.time
+                  : incoming().createdAt == existing().createdAt) &&
                 existing().approvalStatus != 'APROVADO' &&
                 incoming().approvalStatus == 'PENDENTE' &&
                 incoming().approvedByUid == '' &&
                 incoming().approvedByName == '' &&
                 incoming().approvedAtIso == '' &&
-                (!('createdByName' in existing()) || existing().createdByName == '' || incoming().createdByName == existing().createdByName) &&
-                !incoming().diff(existing()).affectedKeys().hasAny(['createdByUid', 'createdAt']) &&
+                (!('createdByName' in existing()) || existing().createdByName == '' || existing().createdByName.size() > 100 || incoming().createdByName == existing().createdByName) &&
+                !incoming().diff(existing()).affectedKeys().hasAny(['createdByUid']) &&
                 isActiveUser()
               ) ||
-              isAdmin()
+              (
+                isAdmin() &&
+                (!('createdByUid' in existing()) || !(existing().createdByUid is string) || existing().createdByUid == '' || incoming().createdByUid == existing().createdByUid) &&
+                ((!('createdAt' in existing()) || !(existing().createdAt is timestamp))
+                  ? incoming().createdAt == request.time
+                  : incoming().createdAt == existing().createdAt)
+              )
             )
           )
         );
@@ -566,7 +574,9 @@ service cloud.firestore {
             isValidPublicSummary(incoming())
             && incoming().handoverId == existing().handoverId
             && incoming().createdByUid == existing().createdByUid
-            && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
+            && ((!('createdAt' in existing()) || !(existing().createdAt is timestamp))
+              ? incoming().createdAt == request.time
+              : incoming().createdAt == existing().createdAt)
             && incoming().updatedAt == request.time
             && (
               (

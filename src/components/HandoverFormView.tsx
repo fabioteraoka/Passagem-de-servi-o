@@ -558,8 +558,15 @@ export function HandoverFormView({
         // Keep original message
       }
       if (msg.toLowerCase().includes('missing or insufficient permissions')) {
-        msg =
-          'Permissão insuficiente para alterar este registro. Apenas o autor (enquanto não aprovado) ou um Administrador pode editar passagens.';
+        if (editingRecord && currentUser) {
+          const isAuthor = editingRecord.createdByUid === currentUser.uid;
+          msg = `Permissão insuficiente para alterar este registro (perfil: ${currentUser.role}, autor: ${
+            isAuthor ? 'sim' : 'não'
+          }, status: ${editingRecord.approvalStatus}). Apenas o autor (enquanto não aprovado) ou um Administrador pode editar passagens.`;
+        } else {
+          msg =
+            'Permissão insuficiente para gravar esta passagem. Verifique se seu usuário está ativo ou utilize o formulário público sem login.';
+        }
       }
       setFormError(msg);
     } finally {
