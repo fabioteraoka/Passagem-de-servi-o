@@ -6,7 +6,10 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  Plus,
+  RotateCcw,
   Save,
+  Trash2,
 } from 'lucide-react';
 import { SERVICE_STAGE_LABELS } from '../data/catalogDefaults';
 import {
@@ -19,14 +22,21 @@ import {
   UserProfile,
 } from '../types/handover';
 import {
+  buildAllMechanicTimeSheets,
   buildCompanyBillingSummaries,
-  buildMechanicDailyRows,
-  buildMechanicDailySubtotals,
   buildMechanicSummaries,
+  buildMechanicTimeSheet,
   buildUnifiedMonthlyBillingData,
   exportHandoversToExcel,
   exportHandoversToPdf,
+  exportMechanicTimeSheetExcel,
+  exportMechanicTimeSheetPdf,
   exportUnifiedBillingToExcel,
+  finalizeMechanicTimeSheetDocument,
+  formatIsoDatePtShort,
+  listMechanicTimeSheetOptions,
+  MechanicTimeSheetDocument,
+  MechanicTimeSheetRow,
   ReportLayoutPreference,
   ReportModelType,
   UnifiedBillingRow,
@@ -34,6 +44,7 @@ import {
 import {
   formatMonthUpperPt,
   getImpactoLogoPngDataUrl,
+  IMPACTO_BRAND,
   resolveCompanyBrandProfile,
 } from '../utils/companyBranding';
 import {
@@ -130,6 +141,38 @@ export function ReportsAndDashboardView({
   const [savingRowId, setSavingRowId] = useState<string | null>(null);
   const [inlineError, setInlineError] = useState<string | null>(null);
 
+  // Per-mechanic Time Sheet local adjustments (inline overrides, manual rows, attendance count)
+  const [tsRowEdits, setTsRowEdits] = useState<
+    Record<
+      string,
+      Partial<{
+        isTransit: boolean;
+        overtimeText: string;
+        tasks: string;
+        remarks: string;
+      }>
+    >
+  >({});
+  const [tsManualRowsByMech, setTsManualRowsByMech] = useState<
+    Record<string, MechanicTimeSheetRow[]>
+  >({});
+  const [tsAttendanceOverrides, setTsAttendanceOverrides] = useState<Record<string, number | null>>(
+    {}
+  );
+  const [showAddManualModal, setShowAddManualModal] = useState(false);
+  const [manualDraft, setManualDraft] = useState({
+    isoDate: `${getCurrentMonthString()}-01`,
+    prefix: '',
+    workOrder: '',
+    empresa: '',
+    startTime: '08:00',
+    endTime: '12:00',
+    isTransit: false,
+    overtimeText: '00:00',
+    tasks: '',
+    remarks: '',
+  });
+
   useEffect(() => {
     void getImpactoLogoPngDataUrl();
   }, []);
@@ -154,6 +197,17 @@ export function ReportsAndDashboardView({
       return true;
     });
   }, [handovers, dateFrom, dateTo, baseFilter, companyFilter]);
+
+  // Payroll / Time Sheet records ALWAYS aggregate across ALL airlines attended by a mechanic
+  const payrollScopeRecords = useMemo(() => {
+    return handovers.filter((h) => {
+      if (dateFrom && h.data < dateFrom) return false;
+      if (dateTo && h.data > dateTo) return false;
+      if (baseFilter !== 'TODAS' && h.base !== baseFilter) return false;
+      if (scopeFilter === 'APROVADOS') return h.approvalStatus === 'APROVADO';
+      return h.approvalStatus !== 'REJEITADO';
+    });
+  }, [handovers, dateFrom, dateTo, baseFilter, scopeFilter]);
 
   const unapprovedInPeriod = useMemo(
     () => periodRecords.filter((h) => h.approvalStatus === 'PENDENTE').length,
@@ -184,41 +238,83 @@ export function ReportsAndDashboardView({
     [reportRecords, mechanics, monthFilter, baseFilter]
   );
 
-  const mechanicOptions = useMemo(() => {
-    const map = new Map<string, { key: string; label: string }>();
-    for (const r of reportRecords) {
-      r.teamCodes.forEach((code, idx) => {
-        const name = r.teamNames[idx] || `Mecânico ${code}`;
-        const key = `${code}::${name}`;
-        if (!map.has(key)) {
-          map.set(key, { key, label: `${name} (IMP ${code})` });
-        }
+  const mechanicOptions = useMemo(
+    () => listMechanicTimeSheetOptions(payrollScopeRecords, mechanics, monthFilter),
+    [payrollScopeRecords, mechanics, monthFilter]
+  );
+
+  const applyTimeSheetAdjustments = (
+    baseDoc: MechanicTimeSheetDocument
+  ): MechanicTimeSheetDocument => {
+    const manualRows = tsManualRowsByMech[baseDoc.mechanicKey] || [];
+    const combinedRows = [...baseDoc.rows, ...manualRows]
+      .map((row) => {
+        const editKey = `${baseDoc.mechanicKey}::${row.rowId}`;
+        const edit = tsRowEdits[editKey];
+        if (!edit) return row;
+        return {
+          ...row,
+          isTransit: edit.isTransit !== undefined ? edit.isTransit : row.isTransit,
+          overtimeMinutes:
+            edit.overtimeText !== undefined
+              ? parseDurationTextToMinutes(edit.overtimeText)
+              : row.overtimeMinutes,
+          tasks: edit.tasks !== undefined ? edit.tasks : row.tasks,
+          remarks: edit.remarks !== undefined ? edit.remarks : row.remarks,
+        };
+      })
+      .sort((a, b) => {
+        const dCmp = a.isoDate.localeCompare(b.isoDate);
+        if (dCmp !== 0) return dCmp;
+        return a.startTime.localeCompare(b.startTime);
       });
-    }
-    return Array.from(map.values()).sort((a, b) => a.label.localeCompare(b.label));
-  }, [reportRecords]);
+
+    const attKey = `${baseDoc.mechanicKey}::${monthFilter}`;
+    return finalizeMechanicTimeSheetDocument({
+      mechanicKey: baseDoc.mechanicKey,
+      codImp: baseDoc.codImp,
+      mechanicName: baseDoc.mechanicName,
+      monthFilter: baseDoc.monthFilter,
+      rows: combinedRows,
+      attendanceOverride: tsAttendanceOverrides[attKey],
+    });
+  };
+
+  const allTimeSheets = useMemo(() => {
+    const rawDocs = buildAllMechanicTimeSheets(payrollScopeRecords, mechanics, monthFilter);
+    return rawDocs.map(applyTimeSheetAdjustments);
+  }, [
+    payrollScopeRecords,
+    mechanics,
+    monthFilter,
+    tsRowEdits,
+    tsManualRowsByMech,
+    tsAttendanceOverrides,
+  ]);
+
+  const selectedTimeSheet: MechanicTimeSheetDocument | null = useMemo(() => {
+    if (mechanicFilterKey === 'TODOS') return null;
+    const baseDoc = buildMechanicTimeSheet(
+      payrollScopeRecords,
+      mechanics,
+      mechanicFilterKey,
+      monthFilter
+    );
+    return applyTimeSheetAdjustments(baseDoc);
+  }, [
+    mechanicFilterKey,
+    payrollScopeRecords,
+    mechanics,
+    monthFilter,
+    tsRowEdits,
+    tsManualRowsByMech,
+    tsAttendanceOverrides,
+  ]);
 
   const mechanicRows = useMemo(
     () => buildMechanicSummaries(reportRecords),
     [reportRecords]
   );
-
-  const dailyMechanicRows = useMemo(
-    () => buildMechanicDailyRows(reportRecords, monthFilter, mechanicFilterKey),
-    [reportRecords, monthFilter, mechanicFilterKey]
-  );
-
-  const dailySubtotals = useMemo(
-    () => buildMechanicDailySubtotals(dailyMechanicRows),
-    [dailyMechanicRows]
-  );
-
-  const dailyTotals = useMemo(() => {
-    const regularMinutes = dailyMechanicRows.reduce((acc, d) => acc + d.regularMinutes, 0);
-    const overtimeMinutes = dailyMechanicRows.reduce((acc, d) => acc + d.overtimeMinutes, 0);
-    const totalMinutes = dailyMechanicRows.reduce((acc, d) => acc + d.totalMinutes, 0);
-    return { regularMinutes, overtimeMinutes, totalMinutes };
-  }, [dailyMechanicRows]);
 
   const companyRows = useMemo(
     () => buildCompanyBillingSummaries(reportRecords, companies),
@@ -249,6 +345,13 @@ export function ReportsAndDashboardView({
     mechanicFilterKey === 'TODOS'
       ? 'Todos os Mecânicos'
       : mechanicOptions.find((m) => m.key === mechanicFilterKey)?.label || mechanicFilterKey;
+
+  const activeTimeSheetsToExport = useMemo(() => {
+    if (mechanicFilterKey !== 'TODOS' && selectedTimeSheet) {
+      return selectedTimeSheet.rows.length > 0 ? [selectedTimeSheet] : [];
+    }
+    return allTimeSheets;
+  }, [mechanicFilterKey, selectedTimeSheet, allTimeSheets]);
 
   const isMonthlyModel =
     activeModel === 'MENSAL_COBRANCA_UNIFICADO' ||
@@ -396,32 +499,51 @@ export function ReportsAndDashboardView({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={reportRecords.length === 0 || exportingKind !== null}
-              onClick={() =>
-                void runExport('PDF', () =>
-                  exportHandoversToPdf(
-                    activeModel,
-                    reportRecords,
-                    companies,
-                    periodLabel,
-                    filterSummary,
-                    {
-                      monthFilter,
-                      mechanicFilterKey,
-                      mechanicLabel: selectedMechanicLabel,
-                      mechanicsCatalog: mechanics,
-                      baseFilter,
-                      companyFilter,
-                      layoutPreference,
-                    }
-                  )
-                )
+              disabled={
+                exportingKind !== null ||
+                (activeModel === 'MENSAL_MECANICO_DIARIO'
+                  ? activeTimeSheetsToExport.length === 0
+                  : reportRecords.length === 0)
               }
+              onClick={() => {
+                if (activeModel === 'MENSAL_MECANICO_DIARIO') {
+                  void runExport('PDF', () =>
+                    exportMechanicTimeSheetPdf(activeTimeSheetsToExport)
+                  );
+                } else {
+                  void runExport('PDF', () =>
+                    exportHandoversToPdf(
+                      activeModel,
+                      reportRecords,
+                      companies,
+                      periodLabel,
+                      filterSummary,
+                      {
+                        monthFilter,
+                        mechanicFilterKey,
+                        mechanicLabel: selectedMechanicLabel,
+                        mechanicsCatalog: mechanics,
+                        baseFilter,
+                        companyFilter,
+                        layoutPreference,
+                      }
+                    )
+                  );
+                }
+              }}
               className="min-h-[44px] px-4 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-40 rounded-xl flex items-center gap-2 cursor-pointer whitespace-nowrap"
               style={{ backgroundColor: effectiveBrandProfile.primaryHex }}
             >
               <FileText className="w-4 h-4" />
-              <span>{exportingKind === 'PDF' ? 'Gerando PDF...' : 'Exportar PDF'}</span>
+              <span>
+                {exportingKind === 'PDF'
+                  ? 'Gerando PDF...'
+                  : activeModel === 'MENSAL_MECANICO_DIARIO'
+                  ? mechanicFilterKey === 'TODOS'
+                    ? 'Time Sheets (PDF)'
+                    : 'Time Sheet (PDF)'
+                  : 'Exportar PDF'}
+              </span>
             </button>
             <button
               type="button"
@@ -429,6 +551,8 @@ export function ReportsAndDashboardView({
                 exportingKind !== null ||
                 (activeModel === 'MENSAL_COBRANCA_UNIFICADO'
                   ? unifiedReport.rows.length === 0
+                  : activeModel === 'MENSAL_MECANICO_DIARIO'
+                  ? activeTimeSheetsToExport.length === 0
                   : reportRecords.length === 0)
               }
               onClick={() => {
@@ -448,6 +572,10 @@ export function ReportsAndDashboardView({
                       'COMPLETO_PCP'
                     )
                   );
+                } else if (activeModel === 'MENSAL_MECANICO_DIARIO') {
+                  void runExport('EXCEL_PCP', () =>
+                    exportMechanicTimeSheetExcel(activeTimeSheetsToExport)
+                  );
                 } else {
                   void runExport('EXCEL_PCP', () =>
                     exportHandoversToExcel(reportRecords, companies, periodLabel, {
@@ -466,6 +594,10 @@ export function ReportsAndDashboardView({
                   ? 'Gerando Excel...'
                   : activeModel === 'MENSAL_COBRANCA_UNIFICADO'
                   ? 'Excel Completo (PCP)'
+                  : activeModel === 'MENSAL_MECANICO_DIARIO'
+                  ? mechanicFilterKey === 'TODOS'
+                    ? 'Time Sheets (Excel)'
+                    : 'Time Sheet (Excel)'
                   : 'Exportar Excel (.xlsx)'}
               </span>
             </button>
@@ -705,7 +837,7 @@ export function ReportsAndDashboardView({
             {(
               [
                 { id: 'MENSAL_COBRANCA_UNIFICADO', label: 'Relatório Mensal de Cobrança' },
-                { id: 'MENSAL_MECANICO_DIARIO', label: 'Mensal por Mecânico (Dia a Dia)' },
+                { id: 'MENSAL_MECANICO_DIARIO', label: 'Time Sheet Individual (Mecânico)' },
                 { id: 'PRODUTIVIDADE_MECANICO', label: 'Consolidado por Mecânico' },
                 { id: 'FATURAMENTO_EMPRESA', label: 'Homem-Hora por Empresa' },
                 { id: 'PASSAGEM_OPERACIONAL', label: 'Passagem Operacional' },
@@ -728,36 +860,50 @@ export function ReportsAndDashboardView({
 
           <button
             type="button"
-            disabled={reportRecords.length === 0 || exportingKind !== null}
-            onClick={() =>
-              void runExport('PDF_MODEL', () =>
-                exportHandoversToPdf(
-                  activeModel,
-                  reportRecords,
-                  companies,
-                  periodLabel,
-                  filterSummary,
-                  {
-                    monthFilter,
-                    mechanicFilterKey,
-                    mechanicLabel: selectedMechanicLabel,
-                    mechanicsCatalog: mechanics,
-                    baseFilter,
-                    companyFilter,
-                    layoutPreference,
-                  }
-                )
-              )
+            disabled={
+              exportingKind !== null ||
+              (activeModel === 'MENSAL_MECANICO_DIARIO'
+                ? activeTimeSheetsToExport.length === 0
+                : reportRecords.length === 0)
             }
+            onClick={() => {
+              if (activeModel === 'MENSAL_MECANICO_DIARIO') {
+                void runExport('PDF_MODEL', () =>
+                  exportMechanicTimeSheetPdf(activeTimeSheetsToExport)
+                );
+              } else {
+                void runExport('PDF_MODEL', () =>
+                  exportHandoversToPdf(
+                    activeModel,
+                    reportRecords,
+                    companies,
+                    periodLabel,
+                    filterSummary,
+                    {
+                      monthFilter,
+                      mechanicFilterKey,
+                      mechanicLabel: selectedMechanicLabel,
+                      mechanicsCatalog: mechanics,
+                      baseFilter,
+                      companyFilter,
+                      layoutPreference,
+                    }
+                  )
+                );
+              }
+            }}
             className="self-start sm:self-auto min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-[#0F4C81] bg-sky-50 hover:bg-sky-100 disabled:opacity-40 rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>{exportingKind === 'PDF_MODEL' ? 'Gerando...' : 'Baixar PDF deste modelo'}</span>
+            <span>
+              {exportingKind === 'PDF_MODEL' ? 'Gerando...' : 'Baixar PDF deste modelo'}
+            </span>
           </button>
         </div>
 
-        {/* Visual Corporate Header: IMPACTO MNT + Selected Client Airline */}
-        <ReportBrandHeader
+        {/* Visual Corporate Header: Hide when in Individual Time Sheet mode (it renders its own authentic IMPACTO TIME SHEET form header) */}
+        {activeModel !== 'MENSAL_MECANICO_DIARIO' && (
+          <ReportBrandHeader
           profile={effectiveBrandProfile}
           reportTitle={brandedReportTitle}
           monthLabel={brandedMonthLabel}
@@ -807,6 +953,7 @@ export function ReportsAndDashboardView({
                 ]
           }
         />
+        )}
 
         {/* Model: Unified Monthly Billing Report */}
         {activeModel === 'MENSAL_COBRANCA_UNIFICADO' && (
@@ -1374,156 +1521,675 @@ export function ReportsAndDashboardView({
           </div>
         )}
 
-        {/* Model: Mensal por Mecânico (Dia a Dia / Passagem a Passagem) */}
+        {/* Model: Individual Mechanic Monthly Time Sheet (Payroll / Multi-Company) */}
         {activeModel === 'MENSAL_MECANICO_DIARIO' && (
           <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
-              <div>
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                  Mês de Referência
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="month"
-                    value={monthFilter}
-                    onChange={(e) => setMonthFilter(e.target.value)}
-                    className="flex-1 min-h-[40px] px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-white"
-                  />
-                  {monthFilter && (
-                    <button
-                      type="button"
-                      onClick={() => setMonthFilter('')}
-                      className="min-h-[40px] px-2.5 text-xs text-slate-600 hover:text-slate-900 bg-white border border-slate-200 rounded-lg cursor-pointer"
-                    >
-                      Todos
-                    </button>
-                  )}
+            {/* Controls Bar */}
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 flex-1">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Mês de Referência
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="month"
+                      value={monthFilter}
+                      onChange={(e) => setMonthFilter(e.target.value)}
+                      className="flex-1 min-h-[40px] px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+                    />
+                    {monthFilter && (
+                      <button
+                        type="button"
+                        onClick={() => setMonthFilter('')}
+                        className="min-h-[40px] px-2.5 text-xs text-slate-600 hover:text-slate-900 bg-white border border-slate-200 rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        Todos
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Mecânico (Cód. IMP) — Folha Individual
+                  </label>
+                  <select
+                    value={mechanicFilterKey}
+                    onChange={(e) => {
+                      setMechanicFilterKey(e.target.value);
+                      setShowAddManualModal(false);
+                    }}
+                    className="w-full min-h-[40px] px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+                  >
+                    <option value="TODOS">
+                      Todos os Mecânicos ({allTimeSheets.length} com atendimento no mês)
+                    </option>
+                    {mechanicOptions.map((opt) => (
+                      <option key={opt.key} value={opt.key}>
+                        {opt.label}
+                        {opt.companies.length > 0 ? ` — ${opt.companies.join(' / ')}` : ''}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
-              <div className="sm:col-span-2">
-                <label className="block text-[11px] font-medium text-slate-600 mb-1">
-                  Mecânico (Cód. IMP)
-                </label>
-                <select
-                  value={mechanicFilterKey}
-                  onChange={(e) => setMechanicFilterKey(e.target.value)}
-                  className="w-full min-h-[40px] px-3 py-1.5 text-xs border border-slate-300 rounded-lg bg-white"
+              <div className="flex flex-wrap items-center gap-2">
+                {selectedTimeSheet && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={selectedTimeSheet.rows.length === 0 || exportingKind !== null}
+                      onClick={() =>
+                        void runExport('TS_PDF_ONE', () =>
+                          exportMechanicTimeSheetPdf([selectedTimeSheet])
+                        )
+                      }
+                      className="min-h-[40px] px-3.5 py-1.5 text-xs font-semibold text-white bg-[#0F4C81] hover:bg-[#0c3c66] disabled:opacity-40 rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>Baixar PDF Individual</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={selectedTimeSheet.rows.length === 0 || exportingKind !== null}
+                      onClick={() =>
+                        void runExport('TS_XLS_ONE', () =>
+                          exportMechanicTimeSheetExcel([selectedTimeSheet])
+                        )
+                      }
+                      className="min-h-[40px] px-3.5 py-1.5 text-xs font-semibold text-emerald-900 bg-emerald-100 hover:bg-emerald-200 disabled:opacity-40 rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5" />
+                      <span>Baixar Excel Individual</span>
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  disabled={allTimeSheets.length === 0 || exportingKind !== null}
+                  onClick={() =>
+                    void runExport('TS_PDF_ALL', () => exportMechanicTimeSheetPdf(allTimeSheets))
+                  }
+                  className="min-h-[40px] px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
-                  <option value="TODOS">Todos os Mecânicos</option>
-                  {mechanicOptions.map((opt) => (
-                    <option key={opt.key} value={opt.key}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  <FileText className="w-3.5 h-3.5" />
+                  <span>Todos Mecânicos (PDF)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={allTimeSheets.length === 0 || exportingKind !== null}
+                  onClick={() =>
+                    void runExport('TS_XLS_ALL', () =>
+                      exportMechanicTimeSheetExcel(allTimeSheets)
+                    )
+                  }
+                  className="min-h-[40px] px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Todos Mecânicos (Excel)</span>
+                </button>
               </div>
             </div>
 
-            {/* Daily Subtotals Summary Strip */}
-            {dailySubtotals.length > 0 && (
-              <div className="space-y-2">
-                <div className="text-xs font-semibold text-slate-700">
-                  Resumo Dia a Dia ({dailySubtotals.length} dia(s) com lançamento)
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
-                  {dailySubtotals.map((day) => (
-                    <div
-                      key={day.data}
-                      className="border border-slate-200 rounded-lg p-2.5 bg-slate-50/70"
-                    >
-                      <div className="text-[11px] font-mono font-semibold text-slate-900 tabular-nums">
-                        {day.data.split('-').reverse().join('/')}
-                      </div>
-                      <div className="text-xs font-mono font-bold text-[#0F4C81] tabular-nums mt-0.5">
-                        {formatMinutesToHHMM(day.totalMinutes)} ({formatMinutesToDecimalHours(day.totalMinutes)}h)
-                      </div>
-                      <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                        {day.passagensCount} passagem(ns)
-                      </div>
-                    </div>
-                  ))}
-                </div>
+            {companyFilter !== 'TODAS' && (
+              <div className="px-3.5 py-2.5 rounded-lg bg-sky-50 border border-sky-200 text-xs text-sky-900">
+                Consolidação para pagamento: o <strong>Time Sheet</strong> reúne automaticamente{' '}
+                <strong>todas as empresas</strong> atendidas pelo mecânico no mês (mesmo com o filtro{' '}
+                <strong>{companyFilter}</strong> ativo no topo).
               </div>
             )}
 
-            {/* Chronological Handover-by-Handover Table with Monthly Sum */}
-            {dailyMechanicRows.length === 0 ? (
-              <p className="text-xs text-slate-500 py-8 text-center">
-                Nenhuma passagem encontrada para {selectedMechanicLabel} no período selecionado.
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-200 text-xs font-semibold text-slate-600">
-                      <th className="py-3 pr-3">Data</th>
-                      <th className="py-3 pr-3">Mecânico / IMP</th>
-                      <th className="py-3 pr-3">Base / Empresa</th>
-                      <th className="py-3 pr-3">Matrícula / Voo</th>
-                      <th className="py-3 pr-3">Horário</th>
-                      <th className="py-3 pr-3 text-right">H. Normais</th>
-                      <th className="py-3 pr-3 text-right">H. Extra</th>
-                      <th className="py-3 pr-3 text-right">Total Passagem</th>
-                      <th className="py-3 text-right">Decimal</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-xs">
-                    {dailyMechanicRows.map((d) => (
-                      <tr key={`${d.handoverId}-${d.codImp}-${d.mechanicName}`} className="hover:bg-slate-50/70">
-                        <td className="py-2.5 pr-3 font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
-                          {d.data.split('-').reverse().join('/')}
-                        </td>
-                        <td className="py-2.5 pr-3 text-slate-800">
-                          {d.mechanicName}{' '}
-                          <span className="font-mono text-slate-500">(IMP {d.codImp})</span>
-                        </td>
-                        <td className="py-2.5 pr-3 text-slate-700">
-                          <span className="font-mono">{d.base}</span> · {d.empresa}
-                        </td>
-                        <td className="py-2.5 pr-3 font-mono text-slate-900 whitespace-nowrap">
-                          {d.matricula}
-                          {d.voo ? ` · ${d.voo}` : ''}
-                        </td>
-                        <td className="py-2.5 pr-3 font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                          {d.entradaReal}–{d.saidaReal}
-                        </td>
-                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-slate-800">
-                          {formatMinutesToHHMM(d.regularMinutes)}
-                        </td>
-                        <td className="py-2.5 pr-3 text-right font-mono tabular-nums text-slate-600">
-                          {formatMinutesToHHMM(d.overtimeMinutes)}
-                        </td>
-                        <td className="py-2.5 pr-3 text-right font-mono font-semibold text-[#0F4C81] tabular-nums">
-                          {formatMinutesToHHMM(d.totalMinutes)}
-                        </td>
-                        <td className="py-2.5 text-right font-mono font-semibold text-slate-900 tabular-nums">
-                          {formatMinutesToDecimalHours(d.totalMinutes)}h
-                        </td>
+            {/* Mode A: All Mechanics Payroll Overview */}
+            {mechanicFilterKey === 'TODOS' && (
+              <div className="space-y-3">
+                <div className="text-xs text-slate-600">
+                  Selecione um mecânico para abrir, revisar ou ajustar a folha individual de{' '}
+                  <strong>{brandedMonthLabel}</strong>, ou exporte todos em lote (1 página/aba por
+                  mecânico + Resumo de Pagamento).
+                </div>
+
+                {allTimeSheets.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-8 text-center">
+                    Nenhum atendimento encontrado para os mecânicos no período selecionado.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto border border-slate-200 rounded-lg">
+                    <table className="w-full text-left border-collapse text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 bg-slate-50 text-slate-700 font-semibold">
+                          <th className="py-2.5 px-3">Cód. IMP</th>
+                          <th className="py-2.5 px-3">Mecânico</th>
+                          <th className="py-2.5 px-3">Empresas Atendidas (Todas)</th>
+                          <th className="py-2.5 px-3 text-right">Attendance (Dias)</th>
+                          <th className="py-2.5 px-3 text-right">Atendimentos</th>
+                          <th className="py-2.5 px-3 text-right">Overtime HE</th>
+                          <th className="py-2.5 px-3 text-right">HE (Decimal)</th>
+                          <th className="py-2.5 px-3 text-right">Folha Individual</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {allTimeSheets.map((ts) => (
+                          <tr key={ts.mechanicKey} className="hover:bg-slate-50/70">
+                            <td className="py-2.5 px-3 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                              {ts.employeeCodeDisplay}
+                            </td>
+                            <td className="py-2.5 px-3 font-medium text-slate-900">
+                              {ts.mechanicName}
+                            </td>
+                            <td className="py-2.5 px-3 text-slate-700">
+                              {ts.byCompany
+                                .map(
+                                  (c) =>
+                                    `${c.empresa} (${c.attendances}x · HE ${formatMinutesToHHMM(
+                                      c.overtimeMinutes
+                                    )})`
+                                )
+                                .join(' · ')}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900">
+                              {ts.attendanceCount}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                              {ts.rows.length}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums font-bold text-[#0F4C81]">
+                              {formatMinutesToHHMM(ts.totalOvertimeMinutes)}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">
+                              {formatMinutesToDecimalHours(ts.totalOvertimeMinutes)}h
+                            </td>
+                            <td className="py-2.5 px-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() => setMechanicFilterKey(ts.mechanicKey)}
+                                className="min-h-[36px] px-3 py-1 text-xs font-semibold text-[#0F4C81] bg-sky-50 hover:bg-sky-100 rounded-md cursor-pointer whitespace-nowrap"
+                              >
+                                Abrir Time Sheet
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Mode B: Authentic Single-Mechanic TIME SHEET Document */}
+            {mechanicFilterKey !== 'TODOS' && selectedTimeSheet && (
+              <div className="space-y-4">
+                {/* Multi-Company Breakdown Strip */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs">
+                  <div className="text-slate-700">
+                    <strong className="text-slate-900">Empresas consolidadas:</strong>{' '}
+                    {selectedTimeSheet.byCompany.length === 0 ? (
+                      <span>Nenhum atendimento no período</span>
+                    ) : (
+                      selectedTimeSheet.byCompany
+                        .map(
+                          (c) =>
+                            `${c.empresa} (${c.attendances} atend. · HE ${formatMinutesToHHMM(
+                              c.overtimeMinutes
+                            )})`
+                        )
+                        .join(' · ')
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualDraft((prev) => ({
+                        ...prev,
+                        isoDate: monthFilter ? `${monthFilter}-01` : prev.isoDate,
+                      }));
+                      setShowAddManualModal((v) => !v);
+                    }}
+                    className="self-start sm:self-auto min-h-[36px] px-3 py-1 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 rounded-md flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Adicionar Linha Manual</span>
+                  </button>
+                </div>
+
+                {/* Inline Add Manual Row Panel (e.g., Hangar / Extra Non-Flight Day) */}
+                {showAddManualModal && (
+                  <div className="p-3.5 rounded-lg border border-slate-300 bg-slate-50 space-y-3">
+                    <div className="text-xs font-semibold text-slate-900">
+                      Novo Lançamento Manual (Hangar / Treinamento / Apoio Extra)
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 text-xs">
+                      <div>
+                        <label className="block text-[11px] text-slate-600 mb-1">Data</label>
+                        <input
+                          type="date"
+                          value={manualDraft.isoDate}
+                          onChange={(e) =>
+                            setManualDraft((p) => ({ ...p, isoDate: e.target.value }))
+                          }
+                          className="w-full min-h-[36px] px-2 border border-slate-300 rounded bg-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-600 mb-1">Prefixo</label>
+                        <input
+                          type="text"
+                          value={manualDraft.prefix}
+                          onChange={(e) =>
+                            setManualDraft((p) => ({
+                              ...p,
+                              prefix: e.target.value.toUpperCase(),
+                            }))
+                          }
+                          placeholder="CS-TSW"
+                          className="w-full min-h-[36px] px-2 border border-slate-300 rounded bg-white font-mono uppercase"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-600 mb-1">Work Order</label>
+                        <input
+                          type="text"
+                          value={manualDraft.workOrder}
+                          onChange={(e) =>
+                            setManualDraft((p) => ({
+                              ...p,
+                              workOrder: e.target.value.toUpperCase(),
+                            }))
+                          }
+                          placeholder="Opcional"
+                          className="w-full min-h-[36px] px-2 border border-slate-300 rounded bg-white font-mono uppercase"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-600 mb-1">Empresa</label>
+                        <input
+                          type="text"
+                          value={manualDraft.empresa}
+                          onChange={(e) =>
+                            setManualDraft((p) => ({ ...p, empresa: e.target.value }))
+                          }
+                          placeholder="Ex: EuroAtlantic"
+                          className="w-full min-h-[36px] px-2 border border-slate-300 rounded bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-600 mb-1">Start Time</label>
+                        <input
+                          type="time"
+                          value={manualDraft.startTime}
+                          onChange={(e) =>
+                            setManualDraft((p) => ({ ...p, startTime: e.target.value }))
+                          }
+                          className="w-full min-h-[36px] px-2 border border-slate-300 rounded bg-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-600 mb-1">End Time</label>
+                        <input
+                          type="time"
+                          value={manualDraft.endTime}
+                          onChange={(e) =>
+                            setManualDraft((p) => ({ ...p, endTime: e.target.value }))
+                          }
+                          className="w-full min-h-[36px] px-2 border border-slate-300 rounded bg-white font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-600 mb-1">Overtime HE</label>
+                        <input
+                          type="text"
+                          value={manualDraft.overtimeText}
+                          onChange={(e) =>
+                            setManualDraft((p) => ({ ...p, overtimeText: e.target.value }))
+                          }
+                          placeholder="03:00"
+                          className="w-full min-h-[36px] px-2 border border-slate-300 rounded bg-white font-mono"
+                        />
+                      </div>
+                      <div className="flex items-end pb-1">
+                        <label className="flex items-center gap-1.5 text-xs font-medium text-slate-800 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={manualDraft.isTransit}
+                            onChange={(e) =>
+                              setManualDraft((p) => ({ ...p, isTransit: e.target.checked }))
+                            }
+                            className="w-4 h-4 accent-amber-500"
+                          />
+                          <span>TRANSIT</span>
+                        </label>
+                      </div>
+                    </div>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <input
+                        type="text"
+                        value={manualDraft.remarks}
+                        onChange={(e) =>
+                          setManualDraft((p) => ({ ...p, remarks: e.target.value }))
+                        }
+                        placeholder="Remarks (ex: acompanhamento aeronave hangar Azul / troca adesivos)"
+                        className="flex-1 min-h-[36px] px-2.5 text-xs border border-slate-300 rounded bg-white"
+                      />
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!manualDraft.isoDate) return;
+                            const newRow: MechanicTimeSheetRow = {
+                              rowId: `manual_${Date.now()}`,
+                              isoDate: manualDraft.isoDate,
+                              dateFormatted: formatIsoDatePtShort(manualDraft.isoDate),
+                              prefix: manualDraft.prefix.trim() || '-',
+                              workOrder: manualDraft.workOrder.trim(),
+                              empresa: manualDraft.empresa.trim() || 'Manual / Extra',
+                              base: baseFilter === 'TODAS' ? '-' : baseFilter,
+                              startTime: manualDraft.startTime,
+                              endTime: manualDraft.endTime,
+                              isTransit: manualDraft.isTransit,
+                              overtimeMinutes: parseDurationTextToMinutes(manualDraft.overtimeText),
+                              regularMinutes: 0,
+                              tasks: manualDraft.tasks.trim(),
+                              remarks: manualDraft.remarks.trim(),
+                              isManual: true,
+                            };
+                            setTsManualRowsByMech((prev) => ({
+                              ...prev,
+                              [selectedTimeSheet.mechanicKey]: [
+                                ...(prev[selectedTimeSheet.mechanicKey] || []),
+                                newRow,
+                              ],
+                            }));
+                            setShowAddManualModal(false);
+                          }}
+                          className="min-h-[36px] px-3.5 py-1 text-xs font-semibold text-white bg-[#0F4C81] hover:bg-[#0c3c66] rounded cursor-pointer whitespace-nowrap"
+                        >
+                          Inserir na Folha
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowAddManualModal(false)}
+                          className="min-h-[36px] px-3 py-1 text-xs text-slate-600 bg-white border border-slate-300 rounded cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Authentic Printable Paper-Style TIME SHEET Preview */}
+                <div className="border-2 border-slate-800 bg-white overflow-x-auto">
+                  {/* Top Header Box: IMPACTO logo + TIME SHEET */}
+                  <div className="grid grid-cols-12 border-b-2 border-slate-800">
+                    <div className="col-span-12 sm:col-span-4 p-3 flex items-center justify-center sm:border-r-2 border-slate-800 bg-white">
+                      <img
+                        src={IMPACTO_BRAND.emblemUrl}
+                        alt={IMPACTO_BRAND.name}
+                        referrerPolicy="no-referrer"
+                        className="h-10 w-auto object-contain"
+                      />
+                    </div>
+                    <div className="col-span-12 sm:col-span-8 p-3 flex items-center justify-center">
+                      <span className="text-xl sm:text-2xl font-extrabold tracking-wide text-slate-900">
+                        TIME SHEET
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Metadata Grid */}
+                  <div className="border-b-2 border-slate-800 text-xs">
+                    <div className="grid grid-cols-12 border-b border-slate-800">
+                      <div className="col-span-3 sm:col-span-2 px-2 py-1.5 font-bold text-slate-900 border-r border-slate-800 bg-slate-50 text-center">
+                        COMPANY
+                      </div>
+                      <div className="col-span-9 sm:col-span-5 px-2 py-1.5 text-slate-900 sm:border-r border-slate-800 text-center font-medium">
+                        {IMPACTO_BRAND.name}
+                      </div>
+                      <div className="col-span-4 sm:col-span-2 px-2 py-1.5 font-bold text-slate-900 border-t sm:border-t-0 border-r border-slate-800 bg-slate-50 text-center">
+                        MO/YEAR:
+                      </div>
+                      <div className="col-span-8 sm:col-span-3 px-2 py-1.5 font-bold text-slate-900 border-t sm:border-t-0 text-center font-mono">
+                        {selectedTimeSheet.moYearLabel}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-12">
+                      <div className="col-span-3 sm:col-span-2 px-2 py-1.5 font-bold text-slate-900 border-r border-slate-800 bg-slate-50 text-center">
+                        EMPLOYEE
+                      </div>
+                      <div className="col-span-3 sm:col-span-2 px-2 py-1.5 font-mono text-slate-900 border-r border-slate-800 text-center">
+                        {selectedTimeSheet.employeeCodeDisplay}
+                      </div>
+                      <div className="col-span-6 sm:col-span-8 px-3 py-1.5 font-bold text-slate-900">
+                        {selectedTimeSheet.mechanicName}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 9-Column Time Sheet Table */}
+                  <table className="w-full border-collapse text-xs min-w-[820px]">
+                    <thead>
+                      <tr className="border-b-2 border-slate-800 bg-slate-50 text-[11px] font-bold text-slate-900 text-center">
+                        <th className="py-2 px-2 border-r border-slate-800 w-[72px]">DATE</th>
+                        <th className="py-2 px-2 border-r border-slate-800 w-[86px]">PREFIX</th>
+                        <th className="py-2 px-2 border-r border-slate-800 w-[108px]">WORK ORDER</th>
+                        <th className="py-2 px-2 border-r border-slate-800 w-[72px]">START TIME</th>
+                        <th className="py-2 px-2 border-r border-slate-800 w-[72px]">END TIME</th>
+                        <th className="py-2 px-2 border-r border-slate-800 w-[78px]">TRANSIT</th>
+                        <th className="py-2 px-2 border-r border-slate-800 w-[92px]">OVERTIME HE</th>
+                        <th className="py-2 px-2 border-r border-slate-800 w-[84px]">TASKS</th>
+                        <th className="py-2 px-2 text-left">REMARKS (Empresa · Serviço)</th>
                       </tr>
-                    ))}
-                  </tbody>
-                  <tfoot>
-                    <tr className="border-t-2 border-slate-300 bg-slate-50 text-xs font-bold text-slate-900">
-                      <td className="py-3 pr-3">SOMATÓRIA DO MÊS</td>
-                      <td className="py-3 pr-3" colSpan={4}>
-                        {dailyMechanicRows.length} passagem(ns) · {dailySubtotals.length} dia(s)
-                      </td>
-                      <td className="py-3 pr-3 text-right font-mono tabular-nums">
-                        {formatMinutesToHHMM(dailyTotals.regularMinutes)}
-                      </td>
-                      <td className="py-3 pr-3 text-right font-mono tabular-nums">
-                        {formatMinutesToHHMM(dailyTotals.overtimeMinutes)}
-                      </td>
-                      <td className="py-3 pr-3 text-right font-mono text-[#0F4C81] tabular-nums">
-                        {formatMinutesToHHMM(dailyTotals.totalMinutes)}
-                      </td>
-                      <td className="py-3 text-right font-mono text-emerald-700 tabular-nums">
-                        {formatMinutesToDecimalHours(dailyTotals.totalMinutes)}h
-                      </td>
-                    </tr>
-                  </tfoot>
-                </table>
+                    </thead>
+                    <tbody>
+                      {selectedTimeSheet.rows.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={9}
+                            className="py-8 px-4 text-center text-xs text-slate-500 border-b border-slate-800"
+                          >
+                            Nenhum registro para {selectedTimeSheet.mechanicName} no mês{' '}
+                            {selectedTimeSheet.moYearLabel}. Use &ldquo;Adicionar Linha Manual&rdquo; ou
+                            selecione outro período.
+                          </td>
+                        </tr>
+                      ) : (
+                        selectedTimeSheet.rows.map((row) => {
+                          const editKey = `${selectedTimeSheet.mechanicKey}::${row.rowId}`;
+                          const edit = tsRowEdits[editKey];
+                          const otStr =
+                            edit?.overtimeText !== undefined
+                              ? edit.overtimeText
+                              : row.overtimeMinutes > 0
+                              ? formatMinutesToHHMM(row.overtimeMinutes)
+                              : '';
+
+                          return (
+                            <tr
+                              key={row.rowId}
+                              className="border-b border-slate-800 hover:bg-slate-50/70 text-slate-900"
+                            >
+                              <td className="py-1.5 px-2 border-r border-slate-800 text-center font-mono tabular-nums whitespace-nowrap">
+                                {row.dateFormatted}
+                              </td>
+                              <td className="py-1.5 px-2 border-r border-slate-800 text-center font-mono font-bold whitespace-nowrap">
+                                {row.prefix}
+                              </td>
+                              <td className="py-1.5 px-2 border-r border-slate-800 text-center font-mono font-semibold whitespace-nowrap">
+                                {row.workOrder}
+                              </td>
+                              <td className="py-1.5 px-2 border-r border-slate-800 text-center font-mono tabular-nums whitespace-nowrap">
+                                {row.startTime}
+                              </td>
+                              <td className="py-1.5 px-2 border-r border-slate-800 text-center font-mono tabular-nums whitespace-nowrap">
+                                {row.endTime}
+                              </td>
+                              <td
+                                className={`p-0 border-r border-slate-800 text-center ${
+                                  row.isTransit ? 'bg-[#FFF500]' : 'bg-white'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  title="Clique para alternar marcação TRANSIT"
+                                  onClick={() =>
+                                    setTsRowEdits((prev) => ({
+                                      ...prev,
+                                      [editKey]: {
+                                        ...(prev[editKey] || {}),
+                                        isTransit: !row.isTransit,
+                                      },
+                                    }))
+                                  }
+                                  className="w-full min-h-[34px] px-1 text-[10px] font-bold tracking-wide text-slate-900 cursor-pointer"
+                                >
+                                  {row.isTransit ? 'TRANSIT' : '—'}
+                                </button>
+                              </td>
+                              <td className="p-1 border-r border-slate-800 text-center">
+                                <input
+                                  type="text"
+                                  value={otStr}
+                                  placeholder="00:00"
+                                  onChange={(e) =>
+                                    setTsRowEdits((prev) => ({
+                                      ...prev,
+                                      [editKey]: {
+                                        ...(prev[editKey] || {}),
+                                        overtimeText: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  className="w-full min-h-[30px] px-1 text-center font-mono tabular-nums text-xs bg-transparent focus:bg-sky-50 rounded outline-none"
+                                />
+                              </td>
+                              <td className="p-1 border-r border-slate-800 text-center">
+                                <input
+                                  type="text"
+                                  value={edit?.tasks !== undefined ? edit.tasks : row.tasks}
+                                  onChange={(e) =>
+                                    setTsRowEdits((prev) => ({
+                                      ...prev,
+                                      [editKey]: {
+                                        ...(prev[editKey] || {}),
+                                        tasks: e.target.value,
+                                      },
+                                    }))
+                                  }
+                                  className="w-full min-h-[30px] px-1 text-center text-xs bg-transparent focus:bg-sky-50 rounded outline-none"
+                                />
+                              </td>
+                              <td className="p-1 text-left">
+                                <div className="flex items-center gap-1">
+                                  <input
+                                    type="text"
+                                    value={edit?.remarks !== undefined ? edit.remarks : row.remarks}
+                                    onChange={(e) =>
+                                      setTsRowEdits((prev) => ({
+                                        ...prev,
+                                        [editKey]: {
+                                          ...(prev[editKey] || {}),
+                                          remarks: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                    className="flex-1 min-h-[30px] px-1.5 text-xs bg-transparent focus:bg-sky-50 rounded outline-none"
+                                  />
+                                  {row.isManual && (
+                                    <button
+                                      type="button"
+                                      title="Remover linha manual"
+                                      onClick={() =>
+                                        setTsManualRowsByMech((prev) => ({
+                                          ...prev,
+                                          [selectedTimeSheet.mechanicKey]: (
+                                            prev[selectedTimeSheet.mechanicKey] || []
+                                          ).filter((r) => r.rowId !== row.rowId),
+                                        }))
+                                      }
+                                      className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer shrink-0"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+
+                  {/* Footer Summary & Approved Sign-Off */}
+                  <div className="p-4 flex flex-col sm:flex-row sm:items-end justify-between gap-4 bg-white">
+                    <div className="space-y-1">
+                      <table className="border-collapse border-2 border-slate-800 text-xs">
+                        <tbody>
+                          <tr className="border-b border-slate-800">
+                            <td className="px-3 py-1.5 font-bold text-slate-900 border-r border-slate-800 bg-slate-50">
+                              ATTENDANCE
+                            </td>
+                            <td className="px-2 py-1 text-center font-mono font-bold text-slate-900">
+                              <input
+                                type="number"
+                                min={0}
+                                value={selectedTimeSheet.attendanceCount}
+                                onChange={(e) => {
+                                  const val = Number(e.target.value);
+                                  const attKey = `${selectedTimeSheet.mechanicKey}::${monthFilter}`;
+                                  setTsAttendanceOverrides((prev) => ({
+                                    ...prev,
+                                    [attKey]: Number.isNaN(val) ? 0 : Math.max(0, val),
+                                  }));
+                                }}
+                                className="w-14 text-center font-mono font-bold tabular-nums border border-slate-300 rounded px-1 py-0.5"
+                              />
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="px-3 py-1.5 font-bold text-slate-900 border-r border-slate-800 bg-slate-50">
+                              OVERTIME
+                            </td>
+                            <td className="px-3 py-1.5 text-center font-mono font-bold tabular-nums text-[#0F4C81]">
+                              {formatMinutesToHHMM(selectedTimeSheet.totalOvertimeMinutes)}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                      <div className="flex items-center gap-2 text-[11px] text-slate-500 tabular-nums">
+                        <span>
+                          Dias distintos: {selectedTimeSheet.distinctDatesCount} · Atendimentos:{' '}
+                          {selectedTimeSheet.rows.length}
+                        </span>
+                        {tsAttendanceOverrides[`${selectedTimeSheet.mechanicKey}::${monthFilter}`] !==
+                          undefined &&
+                          tsAttendanceOverrides[`${selectedTimeSheet.mechanicKey}::${monthFilter}`] !==
+                            null && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const attKey = `${selectedTimeSheet.mechanicKey}::${monthFilter}`;
+                                setTsAttendanceOverrides((prev) => ({ ...prev, [attKey]: null }));
+                              }}
+                              className="inline-flex items-center gap-1 text-[#0F4C81] hover:underline cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Restaurar dias</span>
+                            </button>
+                          )}
+                      </div>
+                    </div>
+
+                    <div className="sm:w-64 pt-4 text-center">
+                      <div className="border-t-2 border-slate-800 pt-1 text-xs font-bold tracking-wide text-slate-900">
+                        APPROVED
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
           </div>

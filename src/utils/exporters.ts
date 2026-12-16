@@ -127,8 +127,92 @@ export interface CompanyBillingRow {
   overtimeMinutes: number;
 }
 
+export interface MechanicTimeSheetRow {
+  rowId: string;
+  handoverId?: string;
+  isoDate: string;
+  dateFormatted: string;
+  prefix: string;
+  workOrder: string;
+  empresa: string;
+  base: string;
+  startTime: string;
+  endTime: string;
+  isTransit: boolean;
+  overtimeMinutes: number;
+  regularMinutes: number;
+  tasks: string;
+  remarks: string;
+  isManual?: boolean;
+}
+
+export interface MechanicTimeSheetCompanyBreakdown {
+  empresa: string;
+  attendances: number;
+  overtimeMinutes: number;
+  regularMinutes: number;
+}
+
+export interface MechanicTimeSheetDocument {
+  mechanicKey: string;
+  codImp: string;
+  employeeCodeDisplay: string;
+  mechanicName: string;
+  monthFilter: string;
+  moYearLabel: string;
+  rows: MechanicTimeSheetRow[];
+  distinctDatesCount: number;
+  attendanceCount: number;
+  totalOvertimeMinutes: number;
+  totalRegularMinutes: number;
+  companiesServed: string[];
+  byCompany: MechanicTimeSheetCompanyBreakdown[];
+}
+
 function getMechanicKey(codImp: string, name: string): string {
   return `${(codImp || '-').trim().toUpperCase()}::${name.trim().toUpperCase()}`;
+}
+
+const PT_MONTH_SHORT = [
+  'jan',
+  'fev',
+  'mar',
+  'abr',
+  'mai',
+  'jun',
+  'jul',
+  'ago',
+  'set',
+  'out',
+  'nov',
+  'dez',
+];
+
+export function formatIsoDatePtShort(isoDate: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return isoDate;
+  const [, mmStr, ddStr] = isoDate.split('-');
+  const mIdx = Number(mmStr) - 1;
+  const monthAbbr = PT_MONTH_SHORT[mIdx] || mmStr;
+  return `${ddStr}/${monthAbbr}`;
+}
+
+export function formatMonthYearShortPt(monthFilter: string, fallbackIso?: string): string {
+  const source = /^\d{4}-\d{2}$/.test(monthFilter)
+    ? monthFilter
+    : fallbackIso && /^\d{4}-\d{2}-\d{2}$/.test(fallbackIso)
+    ? fallbackIso.slice(0, 7)
+    : '';
+  if (!/^\d{4}-\d{2}$/.test(source)) return monthFilter || 'Todos';
+  const [yyyy, mmStr] = source.split('-');
+  const mIdx = Number(mmStr) - 1;
+  const monthAbbr = PT_MONTH_SHORT[mIdx] || mmStr;
+  return `${monthAbbr}/${yyyy.slice(-2)}`;
+}
+
+export function formatEmployeeCodeDisplay(codImp: string): string {
+  const clean = (codImp || '').trim().toUpperCase();
+  if (!clean || clean === '-') return 'IMP';
+  return clean.startsWith('IMP') ? clean : `IMP${clean}`;
 }
 
 export function buildUnifiedMonthlyBillingData(
@@ -2099,4 +2183,742 @@ export async function exportHandoversToPdf(
     '_'
   );
   doc.save(`IMPACTO_MNT_${safeSlug}.pdf`);
+}
+
+function buildCompactTimeSheetRemark(r: HandoverRecord, includeCompanyTag: boolean): string {
+  const custom = r.reportSummaryOverride?.trim();
+  const baseText =
+    custom ||
+    [
+      r.wo1Obs?.trim(),
+      r.wo2Obs?.trim(),
+      r.outrosServicos?.trim(),
+      r.whereStopped?.trim(),
+    ]
+      .filter(Boolean)
+      .join(' · ') ||
+    r.tipoCheck ||
+    'atendimento';
+
+  const clean = baseText.replace(/\s+/g, ' ').trim();
+  const shortText = clean.length > 72 ? `${clean.slice(0, 69)}...` : clean;
+  if (includeCompanyTag && r.empresa) {
+    return `${shortText} [${r.empresa}]`;
+  }
+  return shortText;
+}
+
+export function listMechanicTimeSheetOptions(
+  records: HandoverRecord[],
+  mechanicsCatalog: MechanicItem[],
+  monthFilter?: string
+): Array<{ key: string; codImp: string; name: string; label: string; companies: string[] }> {
+  const map = new Map<
+    string,
+    { key: string; codImp: string; name: string; companies: Set<string> }
+  >();
+
+  for (const m of mechanicsCatalog) {
+    if (!m.active) continue;
+    const key = getMechanicKey(m.codImp, m.name);
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        codImp: (m.codImp || '-').trim(),
+        name: m.name.trim(),
+        companies: new Set<string>(),
+      });
+    }
+  }
+
+  for (const r of records) {
+    if (monthFilter && !r.data.startsWith(monthFilter)) continue;
+    r.teamCodes.forEach((rawCode, idx) => {
+      const name = (r.teamNames[idx] || `Mecânico ${rawCode}`).trim();
+      const code = (rawCode || '-').trim();
+      const key = getMechanicKey(code, name);
+      const entry = map.get(key) || {
+        key,
+        codImp: code,
+        name,
+        companies: new Set<string>(),
+      };
+      if (r.empresa) entry.companies.add(r.empresa);
+      map.set(key, entry);
+    });
+  }
+
+  return Array.from(map.values())
+    .map((entry) => ({
+      key: entry.key,
+      codImp: entry.codImp,
+      name: entry.name,
+      label: `${entry.name} (${formatEmployeeCodeDisplay(entry.codImp)})`,
+      companies: Array.from(entry.companies).sort(),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function buildMechanicTimeSheet(
+  records: HandoverRecord[],
+  mechanicsCatalog: MechanicItem[],
+  mechanicKey: string,
+  monthFilter: string
+): MechanicTimeSheetDocument {
+  const catalogOptions = listMechanicTimeSheetOptions(records, mechanicsCatalog, monthFilter);
+  const meta = catalogOptions.find((m) => m.key === mechanicKey);
+  const [fallbackCode, fallbackName] = mechanicKey.split('::');
+  const codImp = meta?.codImp || fallbackCode || '-';
+  const mechanicName = meta?.name || fallbackName || 'Mecânico';
+
+  const matchingEntries: Array<{
+    record: HandoverRecord;
+    mechOtMinutes: number;
+  }> = [];
+
+  const companiesSet = new Set<string>();
+
+  for (const r of records) {
+    if (monthFilter && !r.data.startsWith(monthFilter)) continue;
+
+    const teamCount = Math.max(1, r.teamNames.filter((n) => n.trim().length > 0).length);
+    const teamOt = getTeamOvertimeArray(teamCount, r.teamOvertimeMinutes, r.overtimeMinutes);
+
+    let matchedIdx = -1;
+    r.teamCodes.forEach((rawCode, idx) => {
+      if (matchedIdx !== -1) return;
+      const name = (r.teamNames[idx] || `Mecânico ${rawCode}`).trim();
+      const code = (rawCode || '-').trim();
+      if (getMechanicKey(code, name) === mechanicKey) {
+        matchedIdx = idx;
+      }
+    });
+
+    if (matchedIdx === -1) continue;
+    if (r.empresa) companiesSet.add(r.empresa);
+
+    matchingEntries.push({
+      record: r,
+      mechOtMinutes: Math.max(0, Number(teamOt[matchedIdx]) || 0),
+    });
+  }
+
+  matchingEntries.sort((a, b) => {
+    const byDate = a.record.data.localeCompare(b.record.data);
+    if (byDate !== 0) return byDate;
+    const byStart = a.record.entradaReal.localeCompare(b.record.entradaReal);
+    if (byStart !== 0) return byStart;
+    return a.record.matricula.localeCompare(b.record.matricula);
+  });
+
+  const isMultiCompany = companiesSet.size > 1;
+  const rows: MechanicTimeSheetRow[] = matchingEntries.map(({ record: r, mechOtMinutes }) => {
+    const rawWo = extractOsNumbersFromHandover(r);
+    const workOrder = rawWo === 'N/A' ? '' : rawWo;
+    const isTransit = /transit/i.test(r.tipoCheck || '');
+    return {
+      rowId: `rec_${r.id}`,
+      handoverId: r.id,
+      isoDate: r.data,
+      dateFormatted: formatIsoDatePtShort(r.data),
+      prefix: r.matricula,
+      workOrder,
+      empresa: r.empresa,
+      base: r.base,
+      startTime: r.entradaReal,
+      endTime: r.saidaReal,
+      isTransit,
+      overtimeMinutes: mechOtMinutes,
+      regularMinutes: r.durationMinutes,
+      tasks: '',
+      remarks: buildCompactTimeSheetRemark(r, isMultiCompany),
+    };
+  });
+
+  return finalizeMechanicTimeSheetDocument({
+    mechanicKey,
+    codImp,
+    mechanicName,
+    monthFilter,
+    rows,
+  });
+}
+
+export function finalizeMechanicTimeSheetDocument(params: {
+  mechanicKey: string;
+  codImp: string;
+  mechanicName: string;
+  monthFilter: string;
+  rows: MechanicTimeSheetRow[];
+  attendanceOverride?: number | null;
+}): MechanicTimeSheetDocument {
+  const { mechanicKey, codImp, mechanicName, monthFilter, rows, attendanceOverride } = params;
+  const distinctDates = new Set(rows.map((r) => r.isoDate).filter(Boolean));
+  const byCompanyMap = new Map<string, MechanicTimeSheetCompanyBreakdown>();
+  let totalOvertimeMinutes = 0;
+  let totalRegularMinutes = 0;
+
+  for (const row of rows) {
+    totalOvertimeMinutes += Math.max(0, row.overtimeMinutes);
+    totalRegularMinutes += Math.max(0, row.regularMinutes);
+    const compName = row.empresa || 'Outros / Manual';
+    const existing = byCompanyMap.get(compName) || {
+      empresa: compName,
+      attendances: 0,
+      overtimeMinutes: 0,
+      regularMinutes: 0,
+    };
+    existing.attendances += 1;
+    existing.overtimeMinutes += Math.max(0, row.overtimeMinutes);
+    existing.regularMinutes += Math.max(0, row.regularMinutes);
+    byCompanyMap.set(compName, existing);
+  }
+
+  const byCompany = Array.from(byCompanyMap.values()).sort(
+    (a, b) => b.attendances - a.attendances
+  );
+
+  const distinctDatesCount = distinctDates.size;
+  const attendanceCount =
+    typeof attendanceOverride === 'number' && !Number.isNaN(attendanceOverride)
+      ? Math.max(0, Math.round(attendanceOverride))
+      : distinctDatesCount;
+
+  return {
+    mechanicKey,
+    codImp,
+    employeeCodeDisplay: formatEmployeeCodeDisplay(codImp),
+    mechanicName,
+    monthFilter,
+    moYearLabel: formatMonthYearShortPt(monthFilter, rows[0]?.isoDate),
+    rows,
+    distinctDatesCount,
+    attendanceCount,
+    totalOvertimeMinutes,
+    totalRegularMinutes,
+    companiesServed: byCompany.map((c) => c.empresa),
+    byCompany,
+  };
+}
+
+export function buildAllMechanicTimeSheets(
+  records: HandoverRecord[],
+  mechanicsCatalog: MechanicItem[],
+  monthFilter: string
+): MechanicTimeSheetDocument[] {
+  const options = listMechanicTimeSheetOptions(records, mechanicsCatalog, monthFilter);
+  const docs: MechanicTimeSheetDocument[] = [];
+  for (const opt of options) {
+    const doc = buildMechanicTimeSheet(records, mechanicsCatalog, opt.key, monthFilter);
+    if (doc.rows.length > 0) {
+      docs.push(doc);
+    }
+  }
+  return docs;
+}
+
+const TIMESHEET_CONFIDENTIAL_FOOTER =
+  'Este conteúdo e quaisquer informações anexadas a ele são confidenciais e destinados exclusivamente para uso do indivíduo ou pela entidade a quem estão endereçados. Se você recebeu este email por engano, notifique o administrador';
+
+export async function exportMechanicTimeSheetPdf(
+  sheets: MechanicTimeSheetDocument[],
+  filenameSlug?: string
+): Promise<void> {
+  if (sheets.length === 0) return;
+  const impactoPng = await getImpactoLogoPngDataUrl();
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pageWidth = 210;
+  const marginX = 10;
+  const contentW = pageWidth - marginX * 2; // 190mm
+
+  sheets.forEach((sheet, sheetIdx) => {
+    if (sheetIdx > 0) {
+      doc.addPage('a4', 'portrait');
+    }
+
+    // Top Header Box (Logo left + "TIME SHEET" right) matching TIME_SHEET_LUCAS template
+    const topY = 10;
+    const headerH = 22;
+    const leftBoxW = 58;
+    doc.setDrawColor(15, 23, 42);
+    doc.setLineWidth(0.35);
+    doc.rect(marginX, topY, leftBoxW, headerH);
+    doc.rect(marginX + leftBoxW, topY, contentW - leftBoxW, headerH);
+
+    if (impactoPng) {
+      doc.addImage(impactoPng, 'PNG', marginX + 4, topY + 3.5, 50, 14.5);
+    } else {
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(13);
+      doc.setTextColor(15, 76, 129);
+      doc.text('IMPACTO', marginX + leftBoxW / 2, topY + 13, { align: 'center' });
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(17);
+    doc.setTextColor(15, 23, 42);
+    doc.text('TIME SHEET', marginX + leftBoxW + (contentW - leftBoxW) / 2, topY + 13.5, {
+      align: 'center',
+    });
+
+    // Metadata grid directly below header
+    const metaY = topY + headerH + 1.5;
+    const rowH = 6.2;
+    // Row 1: COMPANY | IMPACTO | MO/YEAR: | nov/26
+    doc.rect(marginX, metaY, 24, rowH);
+    doc.rect(marginX + 24, metaY, 70, rowH);
+    doc.rect(marginX + 94, metaY, 44, rowH);
+    doc.rect(marginX + 138, metaY, contentW - 138, rowH);
+
+    // Row 2: EMPLOYEE | IMP200 | Mechanic Name
+    doc.rect(marginX, metaY + rowH, 24, rowH);
+    doc.rect(marginX + 24, metaY + rowH, 24, rowH);
+    doc.rect(marginX + 48, metaY + rowH, contentW - 48, rowH);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(15, 23, 42);
+    doc.text('COMPANY', marginX + 12, metaY + 4.3, { align: 'center' });
+    doc.text('MO/YEAR:', marginX + 116, metaY + 4.3, { align: 'center' });
+    doc.text('EMPLOYEE', marginX + 12, metaY + rowH + 4.3, { align: 'center' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.text(IMPACTO_BRAND.name, marginX + 59, metaY + 4.3, { align: 'center' });
+    doc.setFont('helvetica', 'bold');
+    doc.text(sheet.moYearLabel, marginX + 138 + (contentW - 138) / 2, metaY + 4.3, {
+      align: 'center',
+    });
+    doc.setFont('helvetica', 'normal');
+    doc.text(sheet.employeeCodeDisplay, marginX + 36, metaY + rowH + 4.3, {
+      align: 'center',
+    });
+    doc.setFont('helvetica', 'bold');
+    doc.text(sheet.mechanicName, marginX + 51, metaY + rowH + 4.3);
+
+    // Build rows padded to minimum 24 rows for authentic printable grid
+    const minGridRows = 24;
+    const bodyRows: string[][] = sheet.rows.map((r) => [
+      r.dateFormatted,
+      r.prefix,
+      r.workOrder,
+      r.startTime,
+      r.endTime,
+      '', // TRANSIT uses yellow cell background just like template
+      r.overtimeMinutes > 0 ? formatMinutesToHHMM(r.overtimeMinutes) : '',
+      r.tasks,
+      r.remarks,
+    ]);
+    while (bodyRows.length < minGridRows) {
+      bodyRows.push(['', '', '', '', '', '', '', '', '']);
+    }
+
+    autoTable(doc, {
+      startY: metaY + rowH * 2 + 1.5,
+      margin: { left: marginX, right: marginX, bottom: 26 },
+      theme: 'grid',
+      styles: {
+        fontSize: 7.4,
+        cellPadding: { top: 1.4, right: 1.4, bottom: 1.4, left: 1.4 },
+        lineColor: [30, 41, 59],
+        lineWidth: 0.25,
+        textColor: [15, 23, 42],
+        valign: 'middle',
+        minCellHeight: 6.2,
+      },
+      headStyles: {
+        fillColor: [255, 255, 255],
+        textColor: [15, 23, 42],
+        fontStyle: 'bold',
+        fontSize: 7.2,
+        halign: 'center',
+        lineColor: [15, 23, 42],
+        lineWidth: 0.3,
+      },
+      columnStyles: {
+        0: { cellWidth: 15, halign: 'center' }, // DATE
+        1: { cellWidth: 18, halign: 'center', fontStyle: 'bold' }, // PREFIX
+        2: { cellWidth: 23, halign: 'center', fontStyle: 'bold' }, // WORK ORDER
+        3: { cellWidth: 14, halign: 'center' }, // START TIME
+        4: { cellWidth: 15, halign: 'center' }, // END TIME
+        5: { cellWidth: 16, halign: 'center' }, // TRANSIT
+        6: { cellWidth: 19, halign: 'center' }, // OVERTIME HE
+        7: { cellWidth: 16, halign: 'center' }, // TASKS
+        8: { cellWidth: 54, halign: 'left' }, // REMARKS (15+18+23+14+15+16+19+16+54 = 190mm)
+      },
+      head: [[
+        'DATE',
+        'PREFIX',
+        'WORK ORDER',
+        'START\nTIME',
+        'END TIME',
+        'TRANSIT',
+        'OVERTIME HE',
+        'TASKS',
+        'REMARKS',
+      ]],
+      body: bodyRows,
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.column.index === 5) {
+          const srcRow = sheet.rows[data.row.index];
+          if (srcRow?.isTransit) {
+            data.cell.styles.fillColor = [255, 245, 0];
+          }
+        }
+      },
+    });
+
+    const tableEndY =
+      (doc as jsPDF & { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY || 240;
+
+    let footerY = tableEndY + 5;
+    if (footerY > 266) {
+      doc.addPage('a4', 'portrait');
+      footerY = 24;
+    }
+
+    // Footer Left Box: ATTENDANCE + OVERTIME
+    doc.setDrawColor(15, 23, 42);
+    doc.setLineWidth(0.3);
+    doc.rect(marginX, footerY, 34, 6);
+    doc.rect(marginX + 34, footerY, 18, 6);
+    doc.rect(marginX, footerY + 6, 34, 6);
+    doc.rect(marginX + 34, footerY + 6, 18, 6);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(15, 23, 42);
+    doc.text('ATTENDANCE', marginX + 17, footerY + 4.2, { align: 'center' });
+    doc.text(String(sheet.attendanceCount), marginX + 43, footerY + 4.2, { align: 'center' });
+    doc.text('OVERTIME', marginX + 17, footerY + 10.2, { align: 'center' });
+    doc.text(formatMinutesToHHMM(sheet.totalOvertimeMinutes), marginX + 43, footerY + 10.2, {
+      align: 'center',
+    });
+
+    // Footer Right: APPROVED signature line
+    const sigX1 = marginX + 102;
+    const sigX2 = marginX + 172;
+    doc.line(sigX1, footerY + 7.5, sigX2, footerY + 7.5);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.text('APPROVED', (sigX1 + sigX2) / 2, footerY + 12, { align: 'center' });
+
+    // Confidentiality footer text at bottom
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.2);
+    doc.setTextColor(71, 85, 105);
+    doc.text(TIMESHEET_CONFIDENTIAL_FOOTER, pageWidth / 2, 289, {
+      align: 'center',
+      maxWidth: 186,
+    });
+  });
+
+  const baseName =
+    filenameSlug ||
+    (sheets.length === 1
+      ? `TIME_SHEET_${sheets[0].employeeCodeDisplay}_${sheets[0].mechanicName}_${sheets[0].moYearLabel}`
+      : `TIME_SHEETS_MECANICOS_${sheets[0].moYearLabel}`);
+  const safeName = baseName.replace(/[^a-zA-Z0-9_-]/g, '_');
+  doc.save(`${safeName}.pdf`);
+}
+
+function sanitizeSheetTabName(raw: string, usedNames: Set<string>): string {
+  const cleaned = raw.replace(/[\\/*?:[\]]/g, '').trim() || 'TimeSheet';
+  let candidate = cleaned.slice(0, 31);
+  let counter = 2;
+  while (usedNames.has(candidate.toLowerCase())) {
+    const suffix = `_${counter}`;
+    candidate = `${cleaned.slice(0, 31 - suffix.length)}${suffix}`;
+    counter += 1;
+  }
+  usedNames.add(candidate.toLowerCase());
+  return candidate;
+}
+
+export async function exportMechanicTimeSheetExcel(
+  sheets: MechanicTimeSheetDocument[],
+  filenameSlug?: string
+): Promise<void> {
+  if (sheets.length === 0) return;
+  const impactoPng = await getImpactoLogoPngDataUrl();
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'IMPACTO MNT';
+  wb.created = new Date();
+  const usedTabNames = new Set<string>();
+
+  // When exporting multiple mechanics, add a Payroll Overview sheet first
+  if (sheets.length > 1) {
+    const profile = resolveCompanyBrandProfile('TODAS');
+    const summaryTabName = sanitizeSheetTabName('Resumo Pagamento', usedTabNames);
+    const wsSum = wb.addWorksheet(summaryTabName);
+    const totalAttendances = sheets.reduce((acc, s) => acc + s.attendanceCount, 0);
+    const totalServices = sheets.reduce((acc, s) => acc + s.rows.length, 0);
+    const totalRegMin = sheets.reduce((acc, s) => acc + s.totalRegularMinutes, 0);
+    const totalOtMin = sheets.reduce((acc, s) => acc + s.totalOvertimeMinutes, 0);
+
+    styleSimpleWorkbookSheet(
+      wsSum,
+      profile,
+      `RESUMO MENSAL DE PAGAMENTO — MECÂNICOS (${sheets[0].moYearLabel.toUpperCase()})`,
+      `${sheets.length} mecânico(s) · Consolidação multi-empresa`,
+      [
+        'Cód. IMP',
+        'Mecânico',
+        'Empresas Atendidas',
+        'Attendance (Dias)',
+        'Qtd. Atendimentos',
+        'Horas Normais (HH:MM)',
+        'Overtime HE (HH:MM)',
+        'Overtime (Decimal)',
+      ],
+      sheets.map((s) => [
+        s.employeeCodeDisplay,
+        s.mechanicName,
+        s.companiesServed.join(', ') || '-',
+        s.attendanceCount,
+        s.rows.length,
+        formatMinutesToHHMM(s.totalRegularMinutes),
+        formatMinutesToHHMM(s.totalOvertimeMinutes),
+        Number(formatMinutesToDecimalHours(s.totalOvertimeMinutes)),
+      ]),
+      wb,
+      impactoPng,
+      '',
+      [
+        'TOTAL GERAL',
+        `${sheets.length} mecânico(s)`,
+        '',
+        totalAttendances,
+        totalServices,
+        formatMinutesToHHMM(totalRegMin),
+        formatMinutesToHHMM(totalOtMin),
+        Number(formatMinutesToDecimalHours(totalOtMin)),
+      ]
+    );
+  }
+
+  for (const sheet of sheets) {
+    const rawTab =
+      sheets.length === 1
+        ? 'TIME SHEET'
+        : `${sheet.employeeCodeDisplay} ${sheet.mechanicName.split(' ')[0]}`;
+    const ws = wb.addWorksheet(sanitizeSheetTabName(rawTab, usedTabNames), {
+      pageSetup: { orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 1 },
+    });
+
+    // Exact 9 columns matching TIME_SHEET_LUCAS template
+    const colWidths = [11, 13, 16, 11, 11, 12, 14, 12, 38];
+    colWidths.forEach((w, idx) => {
+      ws.getColumn(idx + 1).width = w;
+    });
+
+    // Rows 1..2: Header Logo (Cols 1..3) + TIME SHEET title (Cols 4..9)
+    ws.getRow(1).height = 24;
+    ws.getRow(2).height = 24;
+    ws.mergeCells('A1:C2');
+    ws.mergeCells('D1:I2');
+    for (let r = 1; r <= 2; r++) {
+      for (let c = 1; c <= 9; c++) {
+        applyThinBorder(ws.getCell(r, c), 'FF0F172A');
+      }
+    }
+
+    if (impactoPng) {
+      const impId = wb.addImage({ base64: impactoPng, extension: 'png' });
+      ws.addImage(impId, {
+        tl: { col: 0.15, row: 0.15 },
+        ext: { width: 195, height: 52 },
+      });
+    } else {
+      ws.getCell('A1').value = 'IMPACTO AVIATION SERVICES';
+      ws.getCell('A1').font = { name: 'Calibri', size: 12, bold: true, color: { argb: 'FF0F4C81' } };
+      ws.getCell('A1').alignment = { vertical: 'middle', horizontal: 'center' };
+    }
+
+    const titleCell = ws.getCell('D1');
+    titleCell.value = 'TIME SHEET';
+    titleCell.font = { name: 'Calibri', size: 18, bold: true, color: { argb: 'FF0F172A' } };
+    titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+
+    // Spacer Row 3
+    ws.getRow(3).height = 6;
+
+    // Row 4: COMPANY | IMPACTO | MO/YEAR: | nov/26
+    ws.getRow(4).height = 20;
+    ws.mergeCells('B4:D4');
+    ws.mergeCells('E4:G4');
+    ws.mergeCells('H4:I4');
+    ws.getCell('A4').value = 'COMPANY';
+    ws.getCell('A4').font = { name: 'Calibri', size: 9, bold: true };
+    ws.getCell('A4').alignment = { vertical: 'middle', horizontal: 'center' };
+
+    ws.getCell('B4').value = IMPACTO_BRAND.name;
+    ws.getCell('B4').font = { name: 'Calibri', size: 10, bold: false };
+    ws.getCell('B4').alignment = { vertical: 'middle', horizontal: 'center' };
+
+    ws.getCell('E4').value = 'MO/YEAR:';
+    ws.getCell('E4').font = { name: 'Calibri', size: 9, bold: true };
+    ws.getCell('E4').alignment = { vertical: 'middle', horizontal: 'center' };
+
+    ws.getCell('H4').value = sheet.moYearLabel;
+    ws.getCell('H4').font = { name: 'Calibri', size: 10, bold: true };
+    ws.getCell('H4').alignment = { vertical: 'middle', horizontal: 'center' };
+
+    for (let c = 1; c <= 9; c++) {
+      applyThinBorder(ws.getCell(4, c), 'FF0F172A');
+    }
+
+    // Row 5: EMPLOYEE | IMP200 | Name
+    ws.getRow(5).height = 20;
+    ws.mergeCells('C5:I5');
+    ws.getCell('A5').value = 'EMPLOYEE';
+    ws.getCell('A5').font = { name: 'Calibri', size: 9, bold: true };
+    ws.getCell('A5').alignment = { vertical: 'middle', horizontal: 'center' };
+
+    ws.getCell('B5').value = sheet.employeeCodeDisplay;
+    ws.getCell('B5').font = { name: 'Calibri', size: 10, bold: false };
+    ws.getCell('B5').alignment = { vertical: 'middle', horizontal: 'center' };
+
+    ws.getCell('C5').value = sheet.mechanicName;
+    ws.getCell('C5').font = { name: 'Calibri', size: 10, bold: true };
+    ws.getCell('C5').alignment = { vertical: 'middle', horizontal: 'left' };
+
+    for (let c = 1; c <= 9; c++) {
+      applyThinBorder(ws.getCell(5, c), 'FF0F172A');
+    }
+
+    // Spacer Row 6
+    ws.getRow(6).height = 6;
+
+    // Row 7: Table Headers
+    const headers = [
+      'DATE',
+      'PREFIX',
+      'WORK ORDER',
+      'START TIME',
+      'END TIME',
+      'TRANSIT',
+      'OVERTIME HE',
+      'TASKS',
+      'REMARKS',
+    ];
+    const hRow = ws.getRow(7);
+    hRow.height = 26;
+    headers.forEach((h, i) => {
+      const cell = hRow.getCell(i + 1);
+      cell.value = h;
+      cell.font = { name: 'Calibri', size: 9, bold: true, color: { argb: 'FF0F172A' } };
+      cell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+      applyThinBorder(cell, 'FF0F172A');
+    });
+
+    // Data rows padded to minimum 24 rows
+    const totalRowsToDraw = Math.max(24, sheet.rows.length);
+    for (let idx = 0; idx < totalRowsToDraw; idx++) {
+      const excelRowNum = 8 + idx;
+      const exRow = ws.getRow(excelRowNum);
+      exRow.height = 19;
+      const item = sheet.rows[idx];
+
+      const vals = item
+        ? [
+            item.dateFormatted,
+            item.prefix,
+            item.workOrder,
+            item.startTime,
+            item.endTime,
+            '',
+            item.overtimeMinutes > 0 ? formatMinutesToHHMM(item.overtimeMinutes) : '',
+            item.tasks,
+            item.remarks,
+          ]
+        : ['', '', '', '', '', '', '', '', ''];
+
+      vals.forEach((val, cIdx) => {
+        const cell = exRow.getCell(cIdx + 1);
+        cell.value = val;
+        cell.font = {
+          name: 'Calibri',
+          size: 9.5,
+          bold: cIdx === 1 || cIdx === 2,
+          color: { argb: 'FF0F172A' },
+        };
+        cell.alignment = {
+          vertical: 'middle',
+          horizontal: cIdx === 8 ? 'left' : 'center',
+          wrapText: cIdx === 8,
+        };
+        if (cIdx === 5 && item?.isTransit) {
+          cell.fill = {
+            type: 'pattern',
+            pattern: 'solid',
+            fgColor: { argb: 'FFFFF500' },
+          };
+        }
+        applyThinBorder(cell, 'FF1E293B');
+      });
+    }
+
+    // Footer: ATTENDANCE / OVERTIME + APPROVED
+    const footStart = 8 + totalRowsToDraw + 1;
+    ws.getRow(footStart).height = 20;
+    ws.getRow(footStart + 1).height = 20;
+
+    ws.mergeCells(footStart, 1, footStart, 2);
+    ws.mergeCells(footStart + 1, 1, footStart + 1, 2);
+
+    ws.getCell(footStart, 1).value = 'ATTENDANCE';
+    ws.getCell(footStart, 1).font = { name: 'Calibri', size: 9, bold: true };
+    ws.getCell(footStart, 1).alignment = { vertical: 'middle', horizontal: 'center' };
+    ws.getCell(footStart, 3).value = sheet.attendanceCount;
+    ws.getCell(footStart, 3).font = { name: 'Calibri', size: 10, bold: true };
+    ws.getCell(footStart, 3).alignment = { vertical: 'middle', horizontal: 'center' };
+
+    ws.getCell(footStart + 1, 1).value = 'OVERTIME';
+    ws.getCell(footStart + 1, 1).font = { name: 'Calibri', size: 9, bold: true };
+    ws.getCell(footStart + 1, 1).alignment = { vertical: 'middle', horizontal: 'center' };
+    ws.getCell(footStart + 1, 3).value = formatMinutesToHHMM(sheet.totalOvertimeMinutes);
+    ws.getCell(footStart + 1, 3).font = { name: 'Calibri', size: 10, bold: true };
+    ws.getCell(footStart + 1, 3).alignment = { vertical: 'middle', horizontal: 'center' };
+
+    for (let r = footStart; r <= footStart + 1; r++) {
+      for (let c = 1; c <= 3; c++) {
+        applyThinBorder(ws.getCell(r, c), 'FF0F172A');
+      }
+    }
+
+    // APPROVED signature line on right
+    ws.mergeCells(footStart + 1, 6, footStart + 1, 9);
+    const appCell = ws.getCell(footStart + 1, 6);
+    appCell.value = 'APPROVED';
+    appCell.font = { name: 'Calibri', size: 9.5, bold: true };
+    appCell.alignment = { vertical: 'middle', horizontal: 'center' };
+    for (let c = 6; c <= 9; c++) {
+      ws.getCell(footStart + 1, c).border = {
+        top: { style: 'thin', color: { argb: 'FF0F172A' } },
+      };
+    }
+
+    // Confidentiality note
+    const confRow = footStart + 3;
+    ws.mergeCells(confRow, 1, confRow, 9);
+    const confCell = ws.getCell(confRow, 1);
+    confCell.value = TIMESHEET_CONFIDENTIAL_FOOTER;
+    confCell.font = { name: 'Calibri', size: 7.5, color: { argb: 'FF475569' } };
+    confCell.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    ws.getRow(confRow).height = 24;
+  }
+
+  const baseName =
+    filenameSlug ||
+    (sheets.length === 1
+      ? `TIME_SHEET_${sheets[0].employeeCodeDisplay}_${sheets[0].mechanicName}_${sheets[0].moYearLabel}`
+      : `TIME_SHEETS_MECANICOS_${sheets[0].moYearLabel}`);
+  const safeName = baseName.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  downloadBlob(blob, `${safeName}.xlsx`);
 }
