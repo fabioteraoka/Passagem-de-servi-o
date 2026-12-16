@@ -19,7 +19,7 @@ export function LoginScreen() {
             <p className="text-sm sm:text-base text-slate-300 leading-relaxed">
               Plataforma operacional compartilhada para registro de turnos em campo
               (celular, tablet ou notebook), rastreamento de pendências e geração de
-              relatórios de produtividade e faturamento.
+              relatórios gerenciais e de produtividade.
             </p>
           </div>
 

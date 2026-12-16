@@ -11,7 +11,7 @@ Plataforma operacional responsiva (celular, tablet e notebook) para registro de 
    - [2.1 Formulário Público de Passagem de Serviço (Sem Login)](#21-formulário-público-de-passagem-de-serviço-sem-login)
    - [2.2 Painel Base & Turnos (Continuidade Operacional)](#22-painel-base--turnos-continuidade-operacional)
    - [2.3 Auditoria de Duplicidades, Divergências e Aprovação](#23-auditoria-de-duplicidades-divergências-e-aprovação)
-   - [2.4 Painel Gerencial, Produtividade e Faturamento (PDF e Excel)](#24-painel-gerencial-produtividade-e-faturamento-pdf-e-excel)
+   - [2.4 Painel Gerencial e Produtividade (PDF e Excel)](#24-painel-gerencial-e-produtividade-pdf-e-excel)
    - [2.5 Administração: Usuários, Empresas, Mecânicos e Bases](#25-administração-usuários-empresas-mecânicos-e-bases)
 3. [Cálculos Automáticos e Texto da Passagem](#3-cálculos-automáticos-e-texto-da-passagem)
 4. [Motor de Auditoria (Duplicidades e Divergências)](#4-motor-de-auditoria-duplicidades-e-divergências)
@@ -22,7 +22,7 @@ Plataforma operacional responsiva (celular, tablet e notebook) para registro de 
 
 ## 1. Visão Geral e Fluxo Operacional
 
-O fluxo foi desenhado para funcionar tanto em campo (lançamento rápido via celular sem necessidade de login) quanto na gestão da base (consulta, edição, validação e faturamento):
+O fluxo foi desenhado para funcionar tanto em campo (lançamento rápido via celular sem necessidade de login) quanto na gestão da base (consulta, edição, validação e relatórios):
 
 ```text
 [Mecânico / Ajudante em campo]
@@ -43,7 +43,7 @@ O fluxo foi desenhado para funcionar tanto em campo (lançamento rápido via cel
         ▼
 [Painel & Relatórios]
            • Somente registros válidos/aprovados consolidados
-           • Apuração mensal dia a dia por mecânico + faturamento por empresa
+           • Apuração mensal dia a dia por mecânico + Homem-Hora por empresa
            • Exportação em PDF e Excel (.xlsx)
 ```
 
@@ -103,7 +103,7 @@ Após fazer login com Google e ter o acesso liberado pelo administrador, a equip
 
 ### 2.3 Auditoria de Duplicidades, Divergências e Aprovação
 
-Área dedicada a **Aprovadores** e **Administradores** para validar os lançamentos antes da consolidação nos relatórios gerenciais e de faturamento.
+Área dedicada a **Aprovadores** e **Administradores** para validar os lançamentos antes da consolidação nos relatórios gerenciais e de produtividade.
 
 ![Tela de Auditoria e Aprovação](./src/assets/images/tela_auditoria_aprovacao_1797283568428.jpg)
 
@@ -115,14 +115,14 @@ Após fazer login com Google e ter o acesso liberado pelo administrador, a equip
 
 ---
 
-### 2.4 Painel Gerencial, Produtividade e Faturamento (PDF e Excel)
+### 2.4 Painel Gerencial e Produtividade (PDF e Excel)
 
-Consolida horas trabalhadas por mecânico, Homem-Hora (HH) por companhia aérea, estimativa de faturamento e extratos detalhados.
+Consolida horas trabalhadas por mecânico, Homem-Hora (HH) por companhia aérea e extratos detalhados.
 
 ![Tela de Painel e Relatórios](./src/assets/images/tela_relatorios_mensais_1797283570030.jpg)
 
 **Filtros e Escopo:**
-- Filtre por **Data Inicial / Data Final**, **Base**, **Empresa** e **Validação** (*Somente Aprovados* para faturamento oficial ou *Incluir Pendentes* para prévia operacional).
+- Filtre por **Data Inicial / Data Final**, **Base**, **Empresa** e **Validação** (*Somente Aprovados* para relatório oficial ou *Incluir Pendentes* para prévia operacional).
 - Alerta automático no topo caso existam registros pendentes de aprovação no período filtrado.
 
 **4 Modelos de Relatório disponíveis (com exportação em PDF e Excel `.xlsx`):**
@@ -131,10 +131,10 @@ Consolida horas trabalhadas por mecânico, Homem-Hora (HH) por companhia aérea,
    - Cartões de **Resumo Dia a Dia** mostrando total de horas e quantidade de passagens por dia.
    - Tabela cronológica **passagem por passagem** com `Data`, `Mecânico / IMP`, `Base / Empresa`, `Matrícula / Voo`, `Horário`, `H. Normais`, `H. Extra`, `Total Passagem` e **Decimal (h)**, encerrando com a linha **`SOMATÓRIA DO MÊS`**.
 2. **Consolidado por Mecânico**: Soma total de atendimentos, horas normais, horas extras, total decimal (h) e lista de empresas atendidas por cada técnico.
-3. **Faturamento por Empresa**: Total de atendimentos, horas de aeronave, Homem-Hora (HH), tarifa/HH cadastrada e valor estimado em `R$`.
+3. **Homem-Hora por Empresa**: Total de atendimentos, horas de aeronave, Homem-Hora (HH) e hora extra acumulada por companhia aérea.
 4. **Passagem Operacional**: Visão completa de turnos, situação, onde parou, responsável pela continuação e release.
 
-> **Exportação em Excel (`.xlsx`)**: Gera um arquivo único com **4 abas organizadas** (`Passagens Operacionais`, `Produtividade Mecânicos`, `Mensal Mecânico Dia a Dia` e `Faturamento Empresas`).
+> **Exportação em Excel (`.xlsx`)**: Gera um arquivo único com **4 abas organizadas** (`Passagens de Serviço`, `Horas por Mecânico`, `Mensal Mecânico Dia a Dia` e `Homem-Hora Empresas`).
 > **Exportação em PDF**: Gera relatório em paisagem (A4) com cabeçalho IMPACTO MNT e tabela formatada do modelo selecionado.
 
 ---
@@ -150,7 +150,7 @@ Painel exclusivo para **Administradores** (e visualização de **Meu Perfil** pa
   - **Fila de Liberação de Primeiro Acesso**: Exibe novos logins Google que entraram bloqueados (`active: false`), permitindo escolher o perfil (`Mecânico`, `Aprovador` ou `Administrador`) e clicar em **Aprovar Acesso**.
   - **Gestão de Usuários Cadastrados**: Alteração de perfil RBAC, troca da **Base** padrão do usuário e bloqueio/reativação de acesso.
   - Botão **Sincronizar Catálogos Padrão no Banco** para carga inicial de empresas, mecânicos e bases.
-- **Empresas**: Cadastro de companhias aéreas/clientes, código IATA/ICAO, edição em linha da **Tarifa/HH (R$)** e ativação/inativação.
+- **Empresas**: Cadastro de companhias aéreas/clientes, código IATA/ICAO e ativação/inativação.
 - **Mecânicos**: Efetivo de técnicos com **Cód. IMP**, **Base** alocada e status Ativo/Inativo.
 - **Bases**: Inclusão de novas bases (sigla + descrição/cidade), edição direta na tabela, ativação/inativação e remoção de bases — refletindo automaticamente nos seletores do formulário, filtros, usuários e mecânicos.
 - **Meu Perfil**: Permite que o usuário logado atualize seu nome de exibição, Cód. IMP e base padrão.
@@ -162,7 +162,6 @@ Painel exclusivo para **Administradores** (e visualização de **Meu Perfil** pa
 - **Duração do Turno**: Calculada entre `Entrada real` e `Saída real`, tratando automaticamente **turnos noturnos com virada de dia** (ex.: `22:00` às `04:30` = `06:30`).
 - **Homem-Hora (HH)**: `Duração do turno × Quantidade de técnicos selecionados na equipe`.
 - **Horas por Mecânico**: Cada técnico listado na equipe recebe o crédito das horas normais da passagem + hora extra informada no extrato mensal dia a dia e no consolidado.
-- **Faturamento Estimado**: `(Total Homem-Hora em horas decimais) × (Tarifa/HH cadastrada para a empresa)`.
 
 ---
 
@@ -206,7 +205,7 @@ Antes do envio e durante a fila de aprovação, o sistema verifica automaticamen
 ### Coleções no Firestore
 - `/users/{userId}` e `/users/{userId}/private/{infoId}` — Perfis operacionais, papéis RBAC e isolamento de e-mail (PII)
 - `/handovers/{handoverId}` — Registros de passagem de serviço
-- `/companies/{companyId}` — Catálogo de empresas e tarifas/HH
+- `/companies/{companyId}` — Catálogo de empresas/companhias aéreas
 - `/mechanics/{mechanicId}` — Efetivo de mecânicos e Cód. IMP
 - `/bases/{baseId}` — Catálogo de bases operacionais
 - `/auditLogs/{logId}` — Trilha imutável de auditoria (criação, edição, aprovação e rejeição)

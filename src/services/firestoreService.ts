@@ -596,14 +596,18 @@ export async function decideHandoverApproval(
     const summaryRef = doc(db, 'publicHandoverSummaries', handoverId);
     const summarySnap = await getDoc(summaryRef);
 
+    const safeApproverName =
+      sanitizeString(approver.displayName || approver.email || 'Aprovador', 100) || 'Aprovador';
+    const safeFlagsCount = Math.max(0, Math.min(50, Math.round(Number(auditFlagsCount) || 0)));
+
     const batch = writeBatch(db);
     batch.update(handoverRef, {
       approvalStatus: decision,
       approvedByUid: approver.uid,
-      approvedByName: sanitizeString(approver.displayName, 100),
+      approvedByName: safeApproverName,
       approvalNote: sanitizeString(note, FIELD_LIMITS.approvalNoteMax),
       approvedAtIso: new Date().toISOString(),
-      auditFlagsCount: Math.max(0, Math.min(50, auditFlagsCount)),
+      auditFlagsCount: safeFlagsCount,
       auditSummary: sanitizeString(auditSummary, FIELD_LIMITS.auditSummaryMax),
       updatedAt: serverTimestamp(),
     });
@@ -621,7 +625,7 @@ export async function decideHandoverApproval(
     await setDoc(doc(db, 'auditLogs', logId), {
       handoverId,
       actorUid: approver.uid,
-      actorName: sanitizeString(approver.displayName, 100),
+      actorName: safeApproverName,
       action: decision as AuditAction,
       note: sanitizeString(note || `Registro ${decision.toLowerCase()}`, 500),
       createdAt: serverTimestamp(),
@@ -729,18 +733,29 @@ export async function fetchAllUsersForAdmin(): Promise<UserProfile[]> {
 
 export async function updateUserByAdmin(
   targetUid: string,
-  updates: { role: UserRole; active: boolean; codImp: string; base: string; displayName: string }
+  updates: Partial<{ role: UserRole; active: boolean; codImp: string; base: string; displayName: string }>
 ): Promise<void> {
   const path = `users/${targetUid}`;
   try {
-    await updateDoc(doc(db, 'users', targetUid), {
-      displayName: sanitizeString(updates.displayName, 100),
-      role: updates.role,
-      active: updates.active,
-      codImp: sanitizeString(updates.codImp, 10),
-      base: sanitizeString(updates.base.toUpperCase(), 20),
+    const payload: Record<string, unknown> = {
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (updates.displayName !== undefined) {
+      payload.displayName = sanitizeString(updates.displayName, 100) || 'Técnico';
+    }
+    if (updates.role !== undefined) {
+      payload.role = updates.role;
+    }
+    if (updates.active !== undefined) {
+      payload.active = updates.active;
+    }
+    if (updates.codImp !== undefined) {
+      payload.codImp = sanitizeString(updates.codImp, 10);
+    }
+    if (updates.base !== undefined) {
+      payload.base = sanitizeString(updates.base.toUpperCase(), 20);
+    }
+    await updateDoc(doc(db, 'users', targetUid), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

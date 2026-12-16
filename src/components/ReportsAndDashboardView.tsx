@@ -127,9 +127,8 @@ export function ReportsAndDashboardView({
     const durationMin = reportRecords.reduce((acc, r) => acc + r.durationMinutes, 0);
     const manHoursMin = reportRecords.reduce((acc, r) => acc + r.totalManHoursMinutes, 0);
     const overtimeMin = reportRecords.reduce((acc, r) => acc + r.overtimeMinutes, 0);
-    const billingTotal = companyRows.reduce((acc, c) => acc + c.estimatedTotal, 0);
-    return { durationMin, manHoursMin, overtimeMin, billingTotal };
-  }, [reportRecords, companyRows]);
+    return { durationMin, manHoursMin, overtimeMin };
+  }, [reportRecords]);
 
   const maxCompanyMinutes = useMemo(
     () => Math.max(1, ...companyRows.map((c) => c.manHoursMinutes)),
@@ -163,7 +162,7 @@ export function ReportsAndDashboardView({
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">
-              Painel Gerencial, Produtividade e Faturamento
+              Painel Gerencial e Produtividade
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Apuração de horas por mecânico (mensal e dia a dia), Homem-Hora por empresa e exportação em PDF e Excel.
@@ -324,11 +323,11 @@ export function ReportsAndDashboardView({
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500 font-medium">Faturamento Estimado</div>
+          <div className="text-xs text-slate-500 font-medium">Empresas Atendidas</div>
           <div className="text-2xl font-bold text-emerald-700 tabular-nums mt-1">
-            R$ {totals.billingTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            {companyRows.length}
           </div>
-          <div className="text-xs text-slate-500 mt-1">Baseado na tarifa/HH cadastrada</div>
+          <div className="text-xs text-slate-500 mt-1">Companhias com registro no filtro</div>
         </div>
       </div>
 
@@ -413,7 +412,7 @@ export function ReportsAndDashboardView({
               [
                 { id: 'MENSAL_MECANICO_DIARIO', label: 'Mensal por Mecânico (Dia a Dia)' },
                 { id: 'PRODUTIVIDADE_MECANICO', label: 'Consolidado por Mecânico' },
-                { id: 'FATURAMENTO_EMPRESA', label: 'Faturamento por Empresa' },
+                { id: 'FATURAMENTO_EMPRESA', label: 'Homem-Hora por Empresa' },
                 { id: 'PASSAGEM_OPERACIONAL', label: 'Passagem Operacional' },
               ] as const
             ).map((m) => (
@@ -662,8 +661,7 @@ export function ReportsAndDashboardView({
                   <th className="py-3 pr-4 text-right">Atend.</th>
                   <th className="py-3 pr-4 text-right">Horas Aeronave</th>
                   <th className="py-3 pr-4 text-right">Homem-Hora (HH)</th>
-                  <th className="py-3 pr-4 text-right">Tarifa/HH</th>
-                  <th className="py-3 text-right">Total Estimado</th>
+                  <th className="py-3 text-right">Hora Extra</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -680,11 +678,8 @@ export function ReportsAndDashboardView({
                     <td className="py-3 pr-4 text-right font-mono font-semibold text-[#0F4C81] tabular-nums">
                       {formatMinutesToDecimalHours(c.manHoursMinutes)}h
                     </td>
-                    <td className="py-3 pr-4 text-right font-mono tabular-nums text-xs text-slate-600">
-                      R$ {c.hourlyRate.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                    </td>
-                    <td className="py-3 text-right font-mono font-semibold text-emerald-700 tabular-nums">
-                      R$ {c.estimatedTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    <td className="py-3 text-right font-mono tabular-nums text-slate-700">
+                      {formatMinutesToDecimalHours(c.overtimeMinutes)}h
                     </td>
                   </tr>
                 ))}

@@ -27,19 +27,19 @@ export const DEFAULT_CHECK_TYPES = [
 ];
 
 export const DEFAULT_COMPANIES: Omit<CompanyItem, 'createdByUid' | 'createdAt' | 'updatedAt'>[] = [
-  { id: 'comp_euroatlantic', name: 'EuroAtlantic', code: 'MMZ', active: true, hourlyRate: 420 },
-  { id: 'comp_atlas_air', name: 'Atlas Air Inc', code: 'GTI', active: true, hourlyRate: 480 },
-  { id: 'comp_modern', name: 'Modern Transporte', code: 'MWM', active: true, hourlyRate: 360 },
-  { id: 'comp_kalitta', name: 'Kalitta Air', code: 'CKS', active: true, hourlyRate: 480 },
-  { id: 'comp_american', name: 'American Airlines', code: 'AAL', active: true, hourlyRate: 490 },
-  { id: 'comp_azul', name: 'Azul Linhas Aéreas', code: 'AZU', active: true, hourlyRate: 350 },
-  { id: 'comp_wfs_orbital', name: 'WFS Orbital', code: 'WFS', active: true, hourlyRate: 340 },
-  { id: 'comp_delta', name: 'Delta Air Lines Inc', code: 'DAL', active: true, hourlyRate: 490 },
-  { id: 'comp_cma_cgm', name: 'CMA CGM Air Cargo', code: 'CMA', active: true, hourlyRate: 460 },
-  { id: 'comp_united', name: 'United Airlines', code: 'UAL', active: true, hourlyRate: 490 },
-  { id: 'comp_aeromexico', name: 'Aeromexico', code: 'AMX', active: true, hourlyRate: 440 },
-  { id: 'comp_avion_express', name: 'Avion Express', code: 'NVD', active: true, hourlyRate: 430 },
-  { id: 'comp_korean_air', name: 'Korean Air Lines', code: 'KAL', active: true, hourlyRate: 470 },
+  { id: 'comp_euroatlantic', name: 'EuroAtlantic', code: 'MMZ', active: true, hourlyRate: 0 },
+  { id: 'comp_atlas_air', name: 'Atlas Air Inc', code: 'GTI', active: true, hourlyRate: 0 },
+  { id: 'comp_modern', name: 'Modern Transporte', code: 'MWM', active: true, hourlyRate: 0 },
+  { id: 'comp_kalitta', name: 'Kalitta Air', code: 'CKS', active: true, hourlyRate: 0 },
+  { id: 'comp_american', name: 'American Airlines', code: 'AAL', active: true, hourlyRate: 0 },
+  { id: 'comp_azul', name: 'Azul Linhas Aéreas', code: 'AZU', active: true, hourlyRate: 0 },
+  { id: 'comp_wfs_orbital', name: 'WFS Orbital', code: 'WFS', active: true, hourlyRate: 0 },
+  { id: 'comp_delta', name: 'Delta Air Lines Inc', code: 'DAL', active: true, hourlyRate: 0 },
+  { id: 'comp_cma_cgm', name: 'CMA CGM Air Cargo', code: 'CMA', active: true, hourlyRate: 0 },
+  { id: 'comp_united', name: 'United Airlines', code: 'UAL', active: true, hourlyRate: 0 },
+  { id: 'comp_aeromexico', name: 'Aeromexico', code: 'AMX', active: true, hourlyRate: 0 },
+  { id: 'comp_avion_express', name: 'Avion Express', code: 'NVD', active: true, hourlyRate: 0 },
+  { id: 'comp_korean_air', name: 'Korean Air Lines', code: 'KAL', active: true, hourlyRate: 0 },
 ];
 
 export const DEFAULT_MECHANICS: Omit<MechanicItem, 'createdByUid' | 'createdAt' | 'updatedAt'>[] = [

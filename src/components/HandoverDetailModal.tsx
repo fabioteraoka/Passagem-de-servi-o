@@ -31,6 +31,7 @@ export function HandoverDetailModal({
   const [loadingLogs, setLoadingLogs] = useState(true);
   const [approvalNote, setApprovalNote] = useState(record.approvalNote || '');
   const [submitting, setSubmitting] = useState(false);
+  const [decisionError, setDecisionError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const canApprove = currentUser.role === 'aprovador' || currentUser.role === 'admin';
@@ -73,6 +74,7 @@ export function HandoverDetailModal({
 
   const handleDecision = async (decision: 'APROVADO' | 'REJEITADO') => {
     setSubmitting(true);
+    setDecisionError(null);
     try {
       await decideHandoverApproval(
         record.id,
@@ -84,9 +86,18 @@ export function HandoverDetailModal({
       );
       onDecisionCompleted(
         decision === 'APROVADO'
-          ? `Passagem ${record.matricula} aprovada para faturamento e relatórios.`
+          ? `Passagem ${record.matricula} aprovada para consolidação nos relatórios.`
           : `Passagem ${record.matricula} rejeitada.`
       );
+    } catch (err) {
+      let msg = err instanceof Error ? err.message : 'Erro ao registrar decisão.';
+      try {
+        const parsed = JSON.parse(msg) as { error?: string };
+        if (parsed?.error) msg = parsed.error;
+      } catch {
+        // Keep original message
+      }
+      setDecisionError(`Não foi possível concluir a validação: ${msg}`);
     } finally {
       setSubmitting(false);
     }
@@ -263,6 +274,11 @@ export function HandoverDetailModal({
               <h3 className="text-xs font-semibold text-slate-900">
                 Validação e Aprovação de Registro
               </h3>
+              {decisionError && (
+                <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+                  {decisionError}
+                </div>
+              )}
               <textarea
                 rows={2}
                 value={approvalNote}

@@ -51,7 +51,6 @@ export function AdminManagementView({
   // New Company form
   const [compName, setCompName] = useState('');
   const [compCode, setCompCode] = useState('');
-  const [compRate, setCompRate] = useState('420');
 
   // New Mechanic form
   const [mecName, setMecName] = useState('');
@@ -91,18 +90,18 @@ export function AdminManagementView({
     target: UserProfile,
     updates: Partial<Pick<UserProfile, 'role' | 'active' | 'codImp' | 'base' | 'displayName'>>
   ) => {
-    const merged = {
-      displayName: updates.displayName ?? target.displayName,
-      role: updates.role ?? target.role,
-      active: updates.active ?? target.active,
-      codImp: updates.codImp ?? target.codImp,
-      base: updates.base ?? target.base,
-    };
-    await updateUserByAdmin(target.uid, merged);
     setUsers((prev) =>
-      prev.map((u) => (u.uid === target.uid ? { ...u, ...merged } : u))
+      prev.map((u) => (u.uid === target.uid ? { ...u, ...updates } : u))
     );
-    onNotify(`Permissões de ${target.displayName} atualizadas.`);
+    try {
+      await updateUserByAdmin(target.uid, updates);
+      onNotify(`Permissões de ${target.displayName} atualizadas.`);
+    } catch (err) {
+      setUsers((prev) =>
+        prev.map((u) => (u.uid === target.uid ? target : u))
+      );
+      throw err;
+    }
   };
 
   const handleSeedCatalogs = async () => {
@@ -119,7 +118,7 @@ export function AdminManagementView({
         name: compName,
         code: compCode || compName.slice(0, 3).toUpperCase(),
         active: true,
-        hourlyRate: Number(compRate) || 0,
+        hourlyRate: 0,
       },
       currentUser.uid
     );
@@ -129,9 +128,9 @@ export function AdminManagementView({
     onNotify('Empresa adicionada ao catálogo.');
   };
 
-  const handleUpdateCompanyRate = async (c: CompanyItem, newRate: number, active: boolean) => {
+  const handleToggleCompany = async (c: CompanyItem) => {
     await saveCompanyItem(
-      { id: c.id, name: c.name, code: c.code, active, hourlyRate: newRate },
+      { id: c.id, name: c.name, code: c.code, active: !c.active, hourlyRate: c.hourlyRate ?? 0 },
       currentUser.uid
     );
     await onCatalogUpdated();
@@ -251,7 +250,7 @@ export function AdminManagementView({
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             {isAdmin
-              ? 'Gerencie permissões de acesso (Mecânico / Aprovador / Admin), tarifas de faturamento e efetivo.'
+              ? 'Gerencie permissões de acesso (Mecânico / Aprovador / Admin), empresas, mecânicos e bases.'
               : 'Mantenha seu código IMP e base padrão atualizados.'}
           </p>
         </div>
@@ -533,7 +532,7 @@ export function AdminManagementView({
         <div className="space-y-4">
           <form
             onSubmit={handleAddCompany}
-            className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end"
+            className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end"
           >
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">Nova Empresa *</label>
@@ -557,16 +556,6 @@ export function AdminManagementView({
                 className="w-full min-h-[42px] px-3 py-1.5 text-sm font-mono uppercase border border-slate-300 rounded-lg"
               />
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Tarifa / HH (R$)</label>
-              <input
-                type="number"
-                min={0}
-                value={compRate}
-                onChange={(e) => setCompRate(e.target.value)}
-                className="w-full min-h-[42px] px-3 py-1.5 text-sm font-mono border border-slate-300 rounded-lg"
-              />
-            </div>
             <button
               type="submit"
               className="min-h-[42px] px-4 py-2 text-xs font-semibold text-white bg-[#0F4C81] hover:bg-[#0c3c66] rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
@@ -582,7 +571,6 @@ export function AdminManagementView({
                 <tr className="border-b border-slate-200 text-xs font-semibold text-slate-600">
                   <th className="py-3 pr-4">Empresa</th>
                   <th className="py-3 pr-4">Código</th>
-                  <th className="py-3 pr-4">Tarifa/HH (R$)</th>
                   <th className="py-3 text-right">Status</th>
                 </tr>
               </thead>
@@ -591,23 +579,10 @@ export function AdminManagementView({
                   <tr key={c.id}>
                     <td className="py-2.5 pr-4 font-medium text-slate-900">{c.name}</td>
                     <td className="py-2.5 pr-4 font-mono text-xs text-slate-600">{c.code}</td>
-                    <td className="py-2.5 pr-4 font-mono text-xs">
-                      <input
-                        type="number"
-                        defaultValue={c.hourlyRate}
-                        onBlur={(e) => {
-                          const val = Number(e.target.value);
-                          if (!Number.isNaN(val) && val !== c.hourlyRate) {
-                            void handleUpdateCompanyRate(c, val, c.active);
-                          }
-                        }}
-                        className="w-28 min-h-[36px] px-2 py-1 border border-slate-200 rounded-md font-mono tabular-nums"
-                      />
-                    </td>
                     <td className="py-2.5 text-right">
                       <button
                         type="button"
-                        onClick={() => void handleUpdateCompanyRate(c, c.hourlyRate, !c.active)}
+                        onClick={() => void handleToggleCompany(c)}
                         className={`min-h-[36px] px-3 py-1 text-xs font-semibold rounded-lg cursor-pointer ${
                           c.active ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-600'
                         }`}

@@ -172,7 +172,7 @@ export function BaseBoardView({
           <div className="text-2xl font-bold text-[#0F4C81] tabular-nums mt-1">
             {formatMinutesToDecimalHours(approvedManHoursMin)}h
           </div>
-          <div className="text-xs text-slate-500 mt-1">Validado para faturamento</div>
+          <div className="text-xs text-slate-500 mt-1">Validado pela auditoria</div>
         </div>
       </div>
 

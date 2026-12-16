@@ -55,8 +55,6 @@ export interface CompanyBillingRow {
   serviceDurationMinutes: number;
   manHoursMinutes: number;
   overtimeMinutes: number;
-  hourlyRate: number;
-  estimatedTotal: number;
 }
 
 export function buildMechanicSummaries(records: HandoverRecord[]): MechanicSummaryRow[] {
@@ -157,32 +155,26 @@ export function buildCompanyBillingSummaries(
   records: HandoverRecord[],
   companiesCatalog: CompanyItem[]
 ): CompanyBillingRow[] {
-  const rateMap = new Map<string, { code: string; hourlyRate: number }>();
+  const codeMap = new Map<string, string>();
   for (const c of companiesCatalog) {
-    rateMap.set(c.name.toLowerCase(), { code: c.code, hourlyRate: c.hourlyRate });
+    codeMap.set(c.name.toLowerCase(), c.code);
   }
 
   const map = new Map<string, CompanyBillingRow>();
   for (const r of records) {
     const key = r.empresa;
-    const cat = rateMap.get(key.toLowerCase());
-    const hourlyRate = cat?.hourlyRate ?? 0;
     const existing = map.get(key) || {
       empresa: key,
-      code: cat?.code ?? '-',
+      code: codeMap.get(key.toLowerCase()) ?? '-',
       handoversCount: 0,
       serviceDurationMinutes: 0,
       manHoursMinutes: 0,
       overtimeMinutes: 0,
-      hourlyRate,
-      estimatedTotal: 0,
     };
     existing.handoversCount += 1;
     existing.serviceDurationMinutes += r.durationMinutes;
     existing.manHoursMinutes += r.totalManHoursMinutes;
     existing.overtimeMinutes += r.overtimeMinutes;
-    const billableHours = (r.totalManHoursMinutes + r.overtimeMinutes * r.teamCodes.length) / 60;
-    existing.estimatedTotal += billableHours * hourlyRate;
     map.set(key, existing);
   }
   return Array.from(map.values()).sort((a, b) => b.manHoursMinutes - a.manHoursMinutes);
@@ -282,7 +274,7 @@ export function exportHandoversToExcel(
   const ws3 = XLSX.utils.json_to_sheet(dailySheetRows);
   XLSX.utils.book_append_sheet(wb, ws3, 'Mensal Mecânico Dia a Dia');
 
-  // Sheet 4: Faturamento por Empresa
+  // Sheet 4: Homem-Hora por Empresa
   const compRows = buildCompanyBillingSummaries(records, companiesCatalog).map((c) => ({
     Empresa: c.empresa,
     Codigo: c.code,
@@ -290,11 +282,9 @@ export function exportHandoversToExcel(
     Horas_Aeronave_Dec: Number(formatMinutesToDecimalHours(c.serviceDurationMinutes)),
     Total_Homem_Hora_Dec: Number(formatMinutesToDecimalHours(c.manHoursMinutes)),
     Hora_Extra_Dec: Number(formatMinutesToDecimalHours(c.overtimeMinutes)),
-    Tarifa_HH_BRL: c.hourlyRate,
-    Total_Estimado_BRL: Number(c.estimatedTotal.toFixed(2)),
   }));
   const ws4 = XLSX.utils.json_to_sheet(compRows);
-  XLSX.utils.book_append_sheet(wb, ws4, 'Faturamento Empresas');
+  XLSX.utils.book_append_sheet(wb, ws4, 'Homem-Hora Empresas');
 
   const safeSlug = periodLabel.replace(/[^a-zA-Z0-9_-]/g, '_');
   XLSX.writeFile(wb, `IMPACTO_MNT_Relatorio_${safeSlug}.xlsx`);
@@ -316,7 +306,7 @@ export function exportHandoversToPdf(
   doc.rect(0, 0, 297, 22, 'F');
   doc.setTextColor(255, 255, 255);
   doc.setFontSize(14);
-  doc.text('IMPACTO MNT — Sistema de Passagem de Serviço e Faturamento', 14, 10);
+  doc.text('IMPACTO MNT — Sistema de Passagem de Serviço e Produtividade', 14, 10);
   doc.setFontSize(9);
 
   const modelTitle =
@@ -328,7 +318,7 @@ export function exportHandoversToPdf(
       ? `Modelo 3: Extrato Mensal por Mecânico (Dia a Dia) — ${
           monthlyOptions?.mechanicLabel || 'Todos'
         } · Mês ${monthlyOptions?.monthFilter || 'Todos'}`
-      : 'Modelo 4: Relatório de Faturamento e Homem-Hora por Empresa';
+      : 'Modelo 4: Relatório Consolidado de Homem-Hora por Empresa';
 
   doc.text(`${modelTitle}  |  Período: ${periodLabel}  |  Emitido: ${nowStr}`, 14, 17);
 
@@ -428,14 +418,17 @@ export function exportHandoversToPdf(
     });
   } else {
     const compRows = buildCompanyBillingSummaries(records, companiesCatalog);
-    const totalBilling = compRows.reduce((acc, c) => acc + c.estimatedTotal, 0);
+    const totalAircraftMin = compRows.reduce((acc, c) => acc + c.serviceDurationMinutes, 0);
+    const totalManHoursMin = compRows.reduce((acc, c) => acc + c.manHoursMinutes, 0);
+    const totalOvertimeMin = compRows.reduce((acc, c) => acc + c.overtimeMinutes, 0);
     autoTable(doc, {
       startY: 32,
       styles: { fontSize: 8.5, cellPadding: 2.5 },
       headStyles: { fillColor: [15, 76, 129] },
+      footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
       head: [[
         'Empresa', 'Cód.', 'Atendimentos', 'Horas Aeronave',
-        'Homem-Hora (HH)', 'Hora Extra', 'Tarifa/HH (R$)', 'Faturamento Estimado (R$)',
+        'Homem-Hora (HH)', 'Hora Extra',
       ]],
       body: compRows.map((c) => [
         c.empresa,
@@ -444,12 +437,14 @@ export function exportHandoversToPdf(
         formatMinutesToDecimalHours(c.serviceDurationMinutes),
         formatMinutesToDecimalHours(c.manHoursMinutes),
         formatMinutesToDecimalHours(c.overtimeMinutes),
-        c.hourlyRate.toLocaleString('pt-BR', { minimumFractionDigits: 2 }),
-        c.estimatedTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 }),
       ]),
       foot: [[
-        'TOTAL GERAL', '', String(records.length), '', '', '', '',
-        `R$ ${totalBilling.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+        'TOTAL GERAL',
+        '',
+        String(records.length),
+        `${formatMinutesToDecimalHours(totalAircraftMin)}h`,
+        `${formatMinutesToDecimalHours(totalManHoursMin)}h`,
+        `${formatMinutesToDecimalHours(totalOvertimeMin)}h`,
       ]],
     });
   }

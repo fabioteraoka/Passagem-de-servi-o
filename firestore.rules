@@ -423,40 +423,52 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (request.auth == null && incoming().createdByUid == 'public_form') ||
-          (isActiveUser() && incoming().createdByUid == request.auth.uid)
+          (request.auth != null && incoming().createdByUid == request.auth.uid && isActiveUser())
         );
 
       allow update: if isValidId(handoverId)
-        && isActiveUser()
-        && isValidHandover(incoming())
-        && incoming().createdByUid == existing().createdByUid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isVerifiedSignedIn()
         && (
-          isAdmin() ||
           (
-            existing().createdByUid == request.auth.uid &&
-            existing().approvalStatus != 'APROVADO' &&
-            incoming().approvalStatus == 'PENDENTE' &&
-            incoming().approvedByUid == '' &&
-            incoming().approvedByName == '' &&
-            incoming().approvedAtIso == '' &&
-            incoming().createdByName == existing().createdByName &&
-            !incoming().diff(existing()).affectedKeys().hasAny(['createdByUid', 'createdByName', 'createdAt'])
-          ) ||
-          (
-            isApprover() &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'approvalStatus', 'approvedByUid', 'approvedByName',
               'approvalNote', 'approvedAtIso', 'auditFlagsCount', 'auditSummary', 'updatedAt'
-            ]) &&
-            incoming().approvedByUid == request.auth.uid
+            ])
+            && incoming().approvalStatus in ['APROVADO', 'REJEITADO']
+            && incoming().approvedByUid == request.auth.uid
+            && incoming().approvedByName is string && incoming().approvedByName.size() >= 1 && incoming().approvedByName.size() <= 100
+            && incoming().approvalNote is string && incoming().approvalNote.size() <= 500
+            && incoming().approvedAtIso is string && incoming().approvedAtIso.size() <= 40
+            && incoming().auditFlagsCount is int && incoming().auditFlagsCount >= 0 && incoming().auditFlagsCount <= 50
+            && incoming().auditSummary is string && incoming().auditSummary.size() <= 600
+            && incoming().updatedAt == request.time
+            && isApprover()
+          ) ||
+          (
+            isValidHandover(incoming())
+            && incoming().createdByUid == existing().createdByUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              (
+                existing().createdByUid == request.auth.uid &&
+                existing().approvalStatus != 'APROVADO' &&
+                incoming().approvalStatus == 'PENDENTE' &&
+                incoming().approvedByUid == '' &&
+                incoming().approvedByName == '' &&
+                incoming().approvedAtIso == '' &&
+                incoming().createdByName == existing().createdByName &&
+                !incoming().diff(existing()).affectedKeys().hasAny(['createdByUid', 'createdByName', 'createdAt']) &&
+                isActiveUser()
+              ) ||
+              isAdmin()
+            )
           )
         );
 
       allow delete: if isValidId(handoverId) && (
         isAdmin() ||
-        (isActiveUser() && existing().createdByUid == request.auth.uid && existing().approvalStatus == 'PENDENTE')
+        (existing().createdByUid == request.auth.uid && existing().approvalStatus == 'PENDENTE' && isActiveUser())
       );
     }
 
@@ -465,13 +477,13 @@ service cloud.firestore {
       allow get: if isValidId(logId) && isActiveUser();
       allow list: if isActiveUser() && existing().handoverId is string && existing().handoverId.size() >= 1;
       allow create: if isValidId(logId)
-        && isActiveUser()
+        && isVerifiedSignedIn()
         && isValidAuditLog(incoming())
         && incoming().actorUid == request.auth.uid
         && incoming().createdAt == request.time
         && exists(/databases/$(database)/documents/handovers/$(incoming().handoverId))
         && (
-          incoming().action in ['CRIADO', 'EDITADO'] ||
+          (incoming().action in ['CRIADO', 'EDITADO'] && isActiveUser()) ||
           (incoming().action in ['APROVADO', 'REJEITADO'] && isApprover())
         );
       allow update, delete: if false;
@@ -479,7 +491,7 @@ service cloud.firestore {
 
     // 7. Public Handover Summaries (Shift Continuity Lookup without Login)
     match /publicHandoverSummaries/{summaryId} {
-      allow get: if isValidId(summaryId) && (isActiveUser() || existing().approvalStatus in ['PENDENTE', 'APROVADO']);
+      allow get: if isValidId(summaryId) && (existing().approvalStatus in ['PENDENTE', 'APROVADO'] || isActiveUser());
       allow list: if existing().approvalStatus in ['PENDENTE', 'APROVADO'];
 
       allow create: if isValidId(summaryId)
@@ -495,39 +507,46 @@ service cloud.firestore {
             incoming().approvalStatus == 'PENDENTE'
             && (
               (request.auth == null && incoming().createdByUid == 'public_form') ||
-              (request.auth != null && isActiveUser() && incoming().createdByUid == request.auth.uid)
+              (request.auth != null && incoming().createdByUid == request.auth.uid && isActiveUser())
             )
           ) ||
           (
             request.auth != null
-            && isActiveUser()
             && incoming().approvalStatus in ['PENDENTE', 'APROVADO']
+            && isActiveUser()
           )
         );
 
       allow update: if isValidId(summaryId)
-        && isActiveUser()
-        && isValidPublicSummary(incoming())
-        && incoming().handoverId == existing().handoverId
-        && incoming().createdByUid == existing().createdByUid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
+        && isVerifiedSignedIn()
         && (
-          isAdmin() ||
           (
-            isApprover() &&
             incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'updatedAt'])
+            && incoming().approvalStatus in ['APROVADO', 'REJEITADO']
+            && incoming().updatedAt == request.time
+            && isApprover()
           ) ||
           (
-            existing().createdByUid == request.auth.uid &&
-            existing().approvalStatus != 'APROVADO' &&
-            incoming().approvalStatus == 'PENDENTE'
+            isValidPublicSummary(incoming())
+            && incoming().handoverId == existing().handoverId
+            && incoming().createdByUid == existing().createdByUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && (
+              (
+                existing().createdByUid == request.auth.uid &&
+                existing().approvalStatus != 'APROVADO' &&
+                incoming().approvalStatus == 'PENDENTE' &&
+                isActiveUser()
+              ) ||
+              isAdmin()
+            )
           )
         );
 
       allow delete: if isValidId(summaryId) && (
         isAdmin() ||
-        (isActiveUser() && existing().createdByUid == request.auth.uid && existing().approvalStatus == 'PENDENTE')
+        (existing().createdByUid == request.auth.uid && existing().approvalStatus == 'PENDENTE' && isActiveUser())
       );
     }
   }

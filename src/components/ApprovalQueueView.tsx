@@ -27,6 +27,7 @@ export function ApprovalQueueView({
   const [tab, setTab] = useState<'ALERTAS' | 'PENDENTE' | 'APROVADO' | 'REJEITADO'>('ALERTAS');
   const [notesById, setNotesById] = useState<Record<string, string>>({});
   const [processingId, setProcessingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const evaluated = useMemo(() => {
     return handovers.map((record) => {
@@ -57,6 +58,7 @@ export function ApprovalQueueView({
     decision: 'APROVADO' | 'REJEITADO'
   ) => {
     setProcessingId(record.id);
+    setActionError(null);
     try {
       const note = notesById[record.id] || '';
       await decideHandoverApproval(
@@ -72,6 +74,15 @@ export function ApprovalQueueView({
           ? `Registro ${record.matricula} (${record.data}) aprovado.`
           : `Registro ${record.matricula} (${record.data}) rejeitado.`
       );
+    } catch (err) {
+      let msg = err instanceof Error ? err.message : 'Erro ao registrar decisão de auditoria.';
+      try {
+        const parsed = JSON.parse(msg) as { error?: string };
+        if (parsed?.error) msg = parsed.error;
+      } catch {
+        // Keep original message
+      }
+      setActionError(`Não foi possível concluir a validação de ${record.matricula}: ${msg}`);
     } finally {
       setProcessingId(null);
     }
@@ -85,7 +96,7 @@ export function ApprovalQueueView({
             Auditoria de Duplicidades, Divergências e Aprovação
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Valide registros antes da consolidação nos relatórios de produtividade e faturamento.
+            Valide registros antes da consolidação nos relatórios gerenciais e de produtividade.
           </p>
         </div>
 
@@ -113,6 +124,12 @@ export function ApprovalQueueView({
           ))}
         </div>
       </div>
+
+      {actionError && (
+        <div className="p-3.5 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800">
+          {actionError}
+        </div>
+      )}
 
       {visibleList.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-xl p-10 text-center space-y-2">
