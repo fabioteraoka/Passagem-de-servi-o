@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   AlertTriangle,
   Check,
+  Clock,
   Copy,
   Plus,
   Save,
@@ -19,6 +21,7 @@ import {
   FIELD_LIMITS,
   HandoverRecord,
   MechanicItem,
+  PublicHandoverSummary,
   ServiceStage,
   TaskStatus,
   UserProfile,
@@ -26,6 +29,10 @@ import {
 import {
   analyzeHandoverIssues,
   computeDurationMinutes,
+  ContinuityRecordLike,
+  extractContinuationHintsFromText,
+  findOpenAircraftServices,
+  formatElapsedSinceHandover,
   formatMinutesToDecimalHours,
   formatMinutesToHHMM,
   generateHandoverText,
@@ -42,6 +49,7 @@ interface HandoverFormViewProps {
   mechanics: MechanicItem[];
   bases: BaseItem[];
   existingHandovers: HandoverRecord[];
+  publicSummaries?: PublicHandoverSummary[];
   editingRecord: HandoverRecord | null;
   continuationTemplate: Partial<HandoverDraft> | null;
   importedNotice?: string | null;
@@ -64,6 +72,7 @@ export function HandoverFormView({
   mechanics,
   bases,
   existingHandovers,
+  publicSummaries = [],
   editingRecord,
   continuationTemplate,
   importedNotice = null,
@@ -207,11 +216,60 @@ export function HandoverFormView({
   const [formError, setFormError] = useState<string | null>(null);
   const [copiedText, setCopiedText] = useState(false);
   const [dismissedNotice, setDismissedNotice] = useState(false);
+  const [showAllOpenInBase, setShowAllOpenInBase] = useState(false);
+  const [assumedServiceId, setAssumedServiceId] = useState<string | null>(null);
+  const [pendingContinuationConfirm, setPendingContinuationConfirm] = useState(false);
 
   useEffect(() => {
     setDraft(initialDraft);
     setDismissedNotice(false);
+    setAssumedServiceId(null);
+    setPendingContinuationConfirm(false);
   }, [initialDraft]);
+
+  const openAircraftServices = useMemo<ContinuityRecordLike[]>(() => {
+    if (editingRecord) return [];
+    const source: ContinuityRecordLike[] =
+      existingHandovers.length > 0 ? existingHandovers : publicSummaries;
+    return findOpenAircraftServices(source);
+  }, [editingRecord, existingHandovers, publicSummaries]);
+
+  const openInSelectedBase = useMemo(() => {
+    const baseUpper = draft.base.trim().toUpperCase();
+    if (!baseUpper) return openAircraftServices;
+    return openAircraftServices.filter((s) => s.base.trim().toUpperCase() === baseUpper);
+  }, [openAircraftServices, draft.base]);
+
+  const matchedOpenAircraft = useMemo<ContinuityRecordLike | null>(() => {
+    if (editingRecord) return null;
+    const matUpper = draft.matricula.trim().toUpperCase();
+    if (matUpper.length < 2) return null;
+    const baseUpper = draft.base.trim().toUpperCase();
+    const empUpper = draft.empresa.trim().toUpperCase();
+
+    const exact = openAircraftServices.find(
+      (s) =>
+        s.matricula.trim().toUpperCase() === matUpper &&
+        s.base.trim().toUpperCase() === baseUpper &&
+        (!empUpper || s.empresa.trim().toUpperCase() === empUpper)
+    );
+    if (exact) return exact;
+
+    const sameBase = openAircraftServices.find(
+      (s) =>
+        s.matricula.trim().toUpperCase() === matUpper &&
+        s.base.trim().toUpperCase() === baseUpper
+    );
+    if (sameBase) return sameBase;
+
+    return (
+      openAircraftServices.find(
+        (s) =>
+          s.matricula.trim().toUpperCase() === matUpper &&
+          (!empUpper || s.empresa.trim().toUpperCase() === empUpper)
+      ) || null
+    );
+  }, [editingRecord, openAircraftServices, draft.matricula, draft.base, draft.empresa]);
 
   const durationMinutes = useMemo(
     () => computeDurationMinutes(draft.entradaReal, draft.saidaReal),
@@ -240,7 +298,36 @@ export function HandoverFormView({
   const criticalCount = auditIssues.filter((i) => i.severity === 'CRITICA').length;
 
   const updateField = <K extends keyof HandoverDraft>(key: K, value: HandoverDraft[K]) => {
+    setPendingContinuationConfirm(false);
     setDraft((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const handleAssumeOpenService = (item: ContinuityRecordLike) => {
+    const fullRec = existingHandovers.find((h) => h.id === item.id);
+    const textHints = extractContinuationHintsFromText(item.generatedText);
+    const inheritedPending = [item.whereStopped, item.pendenciasProximoTurno]
+      .filter((txt) => txt && txt.trim())
+      .join(' | ');
+
+    setDraft((prev) => ({
+      ...prev,
+      base: item.base || prev.base,
+      empresa: item.empresa || prev.empresa,
+      matricula: item.matricula || prev.matricula,
+      voo: item.voo || prev.voo,
+      tipoAc: fullRec?.tipoAc || textHints.tipoAc || prev.tipoAc,
+      origem: fullRec?.origem || textHints.origem || prev.origem,
+      destino: fullRec?.destino || textHints.destino || prev.destino,
+      posicao: fullRec?.posicao || textHints.posicao || prev.posicao,
+      tipoCheck: fullRec?.tipoCheck || textHints.tipoCheck || prev.tipoCheck,
+      wo1: fullRec?.wo1 || textHints.wo1 || prev.wo1,
+      wo1Obs: fullRec?.wo1Obs || textHints.wo1Obs || prev.wo1Obs,
+      referencias: fullRec?.referencias || textHints.referencias || prev.referencias,
+      pendenciasProximoTurno:
+        prev.pendenciasProximoTurno.trim() || inheritedPending,
+    }));
+    setAssumedServiceId(item.id);
+    setPendingContinuationConfirm(false);
   };
 
   const handleTeamMechanicChange = (index: number, selectedName: string) => {
@@ -291,6 +378,38 @@ export function HandoverFormView({
     }
   };
 
+  const executeSave = async (overrideDraft?: HandoverDraft) => {
+    const targetDraft = overrideDraft || draft;
+    const targetText = overrideDraft ? generateHandoverText(overrideDraft) : generatedText;
+    const targetIssues = overrideDraft
+      ? analyzeHandoverIssues({ ...overrideDraft, id: editingRecord?.id }, existingHandovers)
+      : auditIssues;
+
+    setSaving(true);
+    setPendingContinuationConfirm(false);
+    try {
+      const summary = summarizeAuditIssues(targetIssues);
+      if (editingRecord && currentUser) {
+        await updateHandoverRecord(
+          editingRecord.id,
+          targetDraft,
+          currentUser,
+          targetIssues.length,
+          summary,
+          currentUser.role === 'admin'
+        );
+        onSaved('Passagem de serviço atualizada com sucesso.', targetText);
+      } else {
+        await createHandover(targetDraft, currentUser, targetIssues.length, summary);
+        onSaved('Passagem de serviço registrada e enviada para a base.', targetText);
+      }
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Erro ao salvar passagem de serviço.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -322,28 +441,14 @@ export function HandoverFormView({
       return;
     }
 
-    setSaving(true);
-    try {
-      const summary = summarizeAuditIssues(auditIssues);
-      if (editingRecord && currentUser) {
-        await updateHandoverRecord(
-          editingRecord.id,
-          draft,
-          currentUser,
-          auditIssues.length,
-          summary,
-          currentUser.role === 'admin'
-        );
-        onSaved('Passagem de serviço atualizada com sucesso.', generatedText);
-      } else {
-        await createHandover(draft, currentUser, auditIssues.length, summary);
-        onSaved('Passagem de serviço registrada e enviada para a base.', generatedText);
-      }
-    } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Erro ao salvar passagem de serviço.');
-    } finally {
-      setSaving(false);
+    // Anti-forgetting gate: when an open prior service exists for this aircraft,
+    // ask the technician to explicitly confirm whether this handover concludes it or keeps it open.
+    if (!editingRecord && matchedOpenAircraft && !pendingContinuationConfirm) {
+      setPendingContinuationConfirm(true);
+      return;
     }
+
+    await executeSave();
   };
 
   return (
@@ -393,6 +498,102 @@ export function HandoverFormView({
             <X className="w-4 h-4" />
           </button>
         </div>
+      )}
+
+      {!editingRecord && openInSelectedBase.length > 0 && (
+        <section className="bg-amber-50/90 border border-amber-300 rounded-xl p-4 sm:p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+              <div>
+                <h3 className="text-sm font-bold text-amber-950">
+                  Atenção — {openInSelectedBase.length} aeronave(s) com serviço em aberto na Base {draft.base}
+                </h3>
+                <p className="text-xs text-amber-900 mt-0.5">
+                  Verifique antes de preencher se o seu turno é a continuação de algum atendimento pausado ou em andamento.
+                </p>
+              </div>
+            </div>
+            {openInSelectedBase.length > 3 && (
+              <button
+                type="button"
+                onClick={() => setShowAllOpenInBase((v) => !v)}
+                className="self-start sm:self-auto px-3 py-1.5 text-xs font-semibold text-amber-950 bg-amber-200/70 hover:bg-amber-200 rounded-lg cursor-pointer shrink-0"
+              >
+                {showAllOpenInBase ? 'Mostrar menos' : `Ver todos (${openInSelectedBase.length})`}
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {(showAllOpenInBase ? openInSelectedBase : openInSelectedBase.slice(0, 4)).map((item) => {
+              const isAssumed = assumedServiceId === item.id;
+              const elapsed = formatElapsedSinceHandover(item.data, item.entradaReal);
+              return (
+                <div
+                  key={item.id}
+                  className={`bg-white border rounded-xl p-3.5 flex flex-col justify-between gap-2.5 ${
+                    isAssumed ? 'border-emerald-400 ring-1 ring-emerald-300' : 'border-amber-200'
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-sm font-bold text-slate-900">
+                        {item.matricula} · {item.empresa}
+                      </span>
+                      <span className="text-[11px] font-semibold text-amber-800 whitespace-nowrap">
+                        {SERVICE_STAGE_LABELS[item.serviceStage]}
+                      </span>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 flex items-center gap-1.5">
+                      <Clock className="w-3 h-3 text-amber-700 shrink-0" />
+                      <span>
+                        {item.data.split('-').reverse().join('/')} ({item.entradaReal}–{item.saidaReal})
+                        {elapsed ? ` · ${elapsed}` : ''}
+                      </span>
+                    </div>
+                    {(item.whereStopped || item.pendenciasProximoTurno) && (
+                      <p className="text-xs text-slate-800 leading-snug">
+                        <strong>Onde parou:</strong>{' '}
+                        {item.whereStopped || item.pendenciasProximoTurno}
+                      </p>
+                    )}
+                    {item.nextResponsibleName && (
+                      <p className="text-[11px] text-slate-600">
+                        <strong>Continua com:</strong> {item.nextResponsibleName}
+                        {item.nextResponsibleCodImp ? ` (IMP ${item.nextResponsibleCodImp})` : ''}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-end pt-1 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => handleAssumeOpenService(item)}
+                      className={`min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        isAssumed
+                          ? 'bg-emerald-700 text-white'
+                          : 'bg-[#0F4C81] hover:bg-[#0c3c66] text-white'
+                      }`}
+                    >
+                      {isAssumed ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Dados Carregados no Formulário</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>Assumir / Continuar Serviço</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
       )}
 
       {/* 01. Dados da Aeronave e Voo */}
@@ -562,6 +763,46 @@ export function HandoverFormView({
             </datalist>
           </div>
         </div>
+
+        {!editingRecord && matchedOpenAircraft && (
+          <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div className="flex items-start gap-2 text-xs text-amber-950">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold">
+                    Serviço anterior em aberto detectado para {matchedOpenAircraft.matricula} ({matchedOpenAircraft.empresa} · Base {matchedOpenAircraft.base})
+                  </span>
+                  <div className="text-amber-900 mt-0.5">
+                    Status: <strong>{SERVICE_STAGE_LABELS[matchedOpenAircraft.serviceStage]}</strong> em{' '}
+                    {matchedOpenAircraft.data.split('-').reverse().join('/')} (
+                    {matchedOpenAircraft.entradaReal}–{matchedOpenAircraft.saidaReal} ·{' '}
+                    {formatElapsedSinceHandover(matchedOpenAircraft.data, matchedOpenAircraft.entradaReal)})
+                  </div>
+                </div>
+              </div>
+              {assumedServiceId !== matchedOpenAircraft.id && (
+                <button
+                  type="button"
+                  onClick={() => handleAssumeOpenService(matchedOpenAircraft)}
+                  className="self-start sm:self-auto min-h-[38px] px-3 py-1.5 text-xs font-semibold text-white bg-[#0F4C81] hover:bg-[#0c3c66] rounded-lg flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <span>Puxar dados da continuação</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            {(matchedOpenAircraft.whereStopped || matchedOpenAircraft.pendenciasProximoTurno) && (
+              <div className="text-xs text-amber-950 bg-white/80 border border-amber-200 rounded-lg p-2.5">
+                <strong>Onde parou / Pendência:</strong>{' '}
+                {matchedOpenAircraft.whereStopped || matchedOpenAircraft.pendenciasProximoTurno}
+              </div>
+            )}
+            <p className="text-[11px] text-amber-900">
+              Ao concluir este serviço na Seção 04 (<strong>Concluído / Liberado</strong>), este alerta será encerrado automaticamente para toda a base.
+            </p>
+          </div>
+        )}
       </section>
 
       {/* 02. Ordens de Serviço (WOs), Horários e Release */}
@@ -967,6 +1208,70 @@ export function HandoverFormView({
           />
         </div>
 
+        {pendingContinuationConfirm && matchedOpenAircraft && (
+          <div className="p-4 sm:p-5 bg-amber-50 border-2 border-amber-400 rounded-xl space-y-3">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+              <div className="space-y-1 text-xs text-amber-950">
+                <div className="text-sm font-bold">
+                  Confirmação de Continuidade — {matchedOpenAircraft.matricula} ({matchedOpenAircraft.empresa})
+                </div>
+                <p>
+                  Existe um atendimento anterior em aberto ({SERVICE_STAGE_LABELS[matchedOpenAircraft.serviceStage]} em{' '}
+                  {matchedOpenAircraft.data.split('-').reverse().join('/')}):{' '}
+                  <strong>
+                    {matchedOpenAircraft.whereStopped ||
+                      matchedOpenAircraft.pendenciasProximoTurno ||
+                      'Sem descrição detalhada'}
+                  </strong>
+                  .
+                </p>
+                <p>
+                  Confirme abaixo se esta passagem <strong>encerra</strong> essa pendência ou se o serviço <strong>continua em aberto</strong> para o próximo turno:
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setPendingContinuationConfirm(false)}
+                className="min-h-[42px] px-4 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg cursor-pointer"
+              >
+                Voltar e Revisar
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  const openStage: ServiceStage =
+                    draft.serviceStage === 'CONCLUIDO' ? 'EM_ANDAMENTO' : draft.serviceStage;
+                  const nextDraft: HandoverDraft = { ...draft, serviceStage: openStage };
+                  setDraft(nextDraft);
+                  void executeSave(nextDraft);
+                }}
+                className="min-h-[42px] px-4 py-2 text-xs font-semibold text-amber-950 bg-amber-200 hover:bg-amber-300 rounded-lg cursor-pointer"
+              >
+                Manter Em Aberto (Próx. Turno)
+              </button>
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => {
+                  const nextDraft: HandoverDraft = { ...draft, serviceStage: 'CONCLUIDO' };
+                  setDraft(nextDraft);
+                  void executeSave(nextDraft);
+                }}
+                className="min-h-[42px] px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg flex items-center gap-1.5 cursor-pointer"
+              >
+                <Check className="w-4 h-4" />
+                <span>Sim, Concluir Serviço e Encerrar Alerta</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-3 pt-2">
           {!isPublicMode && onCancel ? (
             <button
@@ -979,7 +1284,11 @@ export function HandoverFormView({
           ) : (
             <button
               type="button"
-              onClick={() => setDraft(initialDraft)}
+              onClick={() => {
+                setDraft(initialDraft);
+                setAssumedServiceId(null);
+                setPendingContinuationConfirm(false);
+              }}
               className="min-h-[48px] px-5 py-2.5 text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-xl transition-colors cursor-pointer"
             >
               Limpar Formulário

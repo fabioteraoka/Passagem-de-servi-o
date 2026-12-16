@@ -73,7 +73,9 @@ Qualquer mecânico ou ajudante pode acessar diretamente a tela inicial pelo celu
    - **Equipe Executante (até 8 técnicos)**: ao selecionar o nome do mecânico, o **Cód. IMP** é preenchido automaticamente.
 5. **05. Auditoria e Texto da Passagem**:
    - Gera o texto formatado completo em tempo real com botão **Copiar texto da passagem** em 1 toque (ideal para envio rápido em grupos operacionais/WhatsApp) antes ou depois de salvar.
-6. **Consultar Turnos da Base (Sem Login)**:
+6. **Alertas Automáticos de Serviço em Aberto (Sem Login)**:
+   - Ao selecionar uma **Base** ou digitar a **Matrícula** de uma aeronave com serviço pendente/pausado do turno anterior, o próprio formulário exibe um destaque imediato mostrando onde parou, há quanto tempo está aberto e quem era o responsável, com botão **Assumir / Continuar Serviço** e confirmação antes de enviar para encerrar o alerta assim que o próximo turno marcar **Concluído / Liberado**.
+7. **Consultar Turnos da Base (Sem Login)**:
    - Na mesma tela pública inicial, a aba **Consultar Turnos da Base** permite que qualquer mecânico consulte os resumos finais das passagens anteriores mesmo sem estar logado (ideal ao retornar de folga).
    - Filtre por **Base**, **Intervalo de Dias** (com atalhos rápidos como *Hoje*, *Últimos 3/7/15 dias*), **Empresa**, **Quem atendeu** (nome/Cód. IMP para contato) e busca por texto/matrícula/voo, sem expor dados comerciais ou internos de gestão.
 

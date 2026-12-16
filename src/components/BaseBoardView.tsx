@@ -19,7 +19,13 @@ import {
   ServiceStage,
   UserProfile,
 } from '../types/handover';
-import { formatMinutesToDecimalHours, formatMinutesToHHMM, HandoverDraft } from '../utils/handoverLogic';
+import {
+  findOpenAircraftServices,
+  formatElapsedSinceHandover,
+  formatMinutesToDecimalHours,
+  formatMinutesToHHMM,
+  HandoverDraft,
+} from '../utils/handoverLogic';
 
 interface BaseBoardViewProps {
   currentUser: UserProfile;
@@ -97,10 +103,7 @@ export function BaseBoardView({
     });
   }, [handovers, searchTerm, baseFilter, companyFilter, stageFilter, approvalFilter]);
 
-  const openServices = useMemo(
-    () => handovers.filter((h) => h.serviceStage !== 'CONCLUIDO' && h.approvalStatus !== 'REJEITADO'),
-    [handovers]
-  );
+  const openServices = useMemo(() => findOpenAircraftServices(handovers), [handovers]);
 
   const pendingApprovalCount = useMemo(
     () => handovers.filter((h) => h.approvalStatus === 'PENDENTE').length,
@@ -205,8 +208,13 @@ export function BaseBoardView({
                       {SERVICE_STAGE_LABELS[item.serviceStage]}
                     </span>
                   </div>
-                  <div className="text-xs text-slate-500 font-mono tabular-nums">
-                    {item.base} · {item.data} · Voo {item.voo || '-'} · Pos {item.posicao || '-'}
+                  <div className="text-xs text-slate-500 font-mono tabular-nums flex flex-wrap items-center gap-x-2">
+                    <span>
+                      {item.base} · {item.data} ({item.entradaReal}) · Voo {item.voo || '-'} · Pos {item.posicao || '-'}
+                    </span>
+                    <span className="text-amber-800 font-semibold">
+                      · {formatElapsedSinceHandover(item.data, item.entradaReal)}
+                    </span>
                   </div>
                   <p className="text-xs text-slate-700 leading-relaxed">
                     <strong className="text-slate-900">Onde parou:</strong>{' '}

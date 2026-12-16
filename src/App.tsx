@@ -26,13 +26,14 @@ import { AdminManagementView } from './components/AdminManagementView';
 import { HandoverDetailModal } from './components/HandoverDetailModal';
 import { PublicBaseConsultView } from './components/PublicBaseConsultView';
 import { DEFAULT_BASE_ITEMS, DEFAULT_COMPANIES, DEFAULT_MECHANICS } from './data/catalogDefaults';
-import { BaseItem, CompanyItem, HandoverRecord, MechanicItem } from './types/handover';
+import { BaseItem, CompanyItem, HandoverRecord, MechanicItem, PublicHandoverSummary } from './types/handover';
 import {
   deleteHandoverRecord,
   fetchActiveBasesPublic,
   fetchBases,
   fetchCompanies,
   fetchMechanics,
+  fetchPublicHandoverSummaries,
   seedDefaultCatalogsIfAdmin,
   syncMissingPublicSummaries,
 } from './services/firestoreService';
@@ -74,6 +75,7 @@ export default function App() {
   const [inspectingRecord, setInspectingRecord] = useState<HandoverRecord | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [publicTab, setPublicTab] = useState<PublicTab>('FORM');
+  const [publicSummaries, setPublicSummaries] = useState<PublicHandoverSummary[]>([]);
   const [publicSubmittedText, setPublicSubmittedText] = useState<string | null>(null);
   const [publicCopied, setPublicCopied] = useState(false);
   const seededRef = useRef(false);
@@ -121,20 +123,21 @@ export default function App() {
     };
   }, [authReady, profile, loadCatalogs]);
 
+  const loadPublicContext = useCallback(async () => {
+    const [baseList, summaryList] = await Promise.all([
+      fetchActiveBasesPublic(),
+      fetchPublicHandoverSummaries(300).catch(() => [] as PublicHandoverSummary[]),
+    ]);
+    if (baseList.length > 0) {
+      setBases(baseList);
+    }
+    setPublicSummaries(summaryList);
+  }, []);
+
   useEffect(() => {
     if (!authReady || (firebaseUser && profile)) return;
-    let active = true;
-    const loadPublicBases = async () => {
-      const baseList = await fetchActiveBasesPublic();
-      if (active && baseList.length > 0) {
-        setBases(baseList);
-      }
-    };
-    void loadPublicBases();
-    return () => {
-      active = false;
-    };
-  }, [authReady, firebaseUser, profile]);
+    void loadPublicContext();
+  }, [authReady, firebaseUser, profile, loadPublicContext]);
 
   useEffect(() => {
     if (!authReady || !firebaseUser || !profile || !profile.active) {
@@ -357,10 +360,12 @@ export default function App() {
               mechanics={mechanics}
               bases={bases}
               existingHandovers={[]}
+              publicSummaries={publicSummaries}
               editingRecord={null}
               continuationTemplate={null}
               onSaved={(_msg, text) => {
                 setPublicSubmittedText(text || 'Passagem registrada.');
+                void loadPublicContext();
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
             />

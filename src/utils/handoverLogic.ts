@@ -397,3 +397,133 @@ export function summarizeAuditIssues(issues: AuditIssue[]): string {
 export function sanitizeString(val: string, maxLen: number): string {
   return (val || '').trim().slice(0, maxLen);
 }
+
+export interface ContinuityRecordLike {
+  id: string;
+  base: string;
+  empresa: string;
+  matricula: string;
+  voo: string;
+  data: string;
+  entradaReal: string;
+  saidaReal: string;
+  serviceStage: ServiceStage;
+  whereStopped: string;
+  pendenciasProximoTurno: string;
+  nextResponsibleName: string;
+  nextResponsibleCodImp: string;
+  approvalStatus: string;
+  generatedText?: string;
+  createdAt?: unknown;
+}
+
+function getCreatedAtMillis(createdAt: unknown): number {
+  if (!createdAt || typeof createdAt !== 'object') return 0;
+  const maybe = createdAt as { toMillis?: () => number; seconds?: number };
+  if (typeof maybe.toMillis === 'function') {
+    return maybe.toMillis();
+  }
+  if (typeof maybe.seconds === 'number') {
+    return maybe.seconds * 1000;
+  }
+  return 0;
+}
+
+function compareRecordsChronologicallyDesc(
+  a: ContinuityRecordLike,
+  b: ContinuityRecordLike
+): number {
+  const byDate = (b.data || '').localeCompare(a.data || '');
+  if (byDate !== 0) return byDate;
+  const msA = getCreatedAtMillis(a.createdAt);
+  const msB = getCreatedAtMillis(b.createdAt);
+  if (msA !== msB) return msB - msA;
+  const byStart = (b.entradaReal || '').localeCompare(a.entradaReal || '');
+  if (byStart !== 0) return byStart;
+  return (b.saidaReal || '').localeCompare(a.saidaReal || '');
+}
+
+/**
+ * Groups handovers by Base + Empresa + Matrícula and inspects ONLY the latest
+ * non-rejected record for each aircraft. If the next shift recorded a newer
+ * handover marked as CONCLUIDO, the previous PAUSADO/EM_ANDAMENTO alert clears automatically.
+ */
+export function findOpenAircraftServices<T extends ContinuityRecordLike>(records: T[]): T[] {
+  const latestByAircraft = new Map<string, T>();
+  const ordered = [...records]
+    .filter((r) => r.approvalStatus !== 'REJEITADO' && r.matricula.trim().length > 0)
+    .sort(compareRecordsChronologicallyDesc);
+
+  for (const rec of ordered) {
+    const key = [
+      rec.base.trim().toUpperCase(),
+      rec.empresa.trim().toUpperCase(),
+      rec.matricula.trim().toUpperCase(),
+    ].join('::');
+    if (!latestByAircraft.has(key)) {
+      latestByAircraft.set(key, rec);
+    }
+  }
+
+  return Array.from(latestByAircraft.values())
+    .filter((r) => r.serviceStage !== 'CONCLUIDO')
+    .sort(compareRecordsChronologicallyDesc);
+}
+
+export function extractContinuationHintsFromText(generatedText?: string): Partial<HandoverDraft> {
+  if (!generatedText) return {};
+  const patch: Partial<HandoverDraft> = {};
+
+  const acftLine = generatedText.match(/ACFT:\s*([^\n]+)/i)?.[1] || '';
+  const tipoAcMatch = acftLine.match(/\(([^)]+)\)/)?.[1]?.trim();
+  if (tipoAcMatch && tipoAcMatch !== '-') {
+    patch.tipoAc = tipoAcMatch;
+  }
+  const rotaMatch = acftLine.match(/ROTA:\s*([A-Z0-9-]+)\s*->\s*([A-Z0-9-]+)/i);
+  if (rotaMatch) {
+    if (rotaMatch[1] && rotaMatch[1] !== '-') patch.origem = rotaMatch[1].toUpperCase();
+    if (rotaMatch[2] && rotaMatch[2] !== '-') patch.destino = rotaMatch[2].toUpperCase();
+  }
+  const posMatch = acftLine.match(/POS:\s*([^\n|]+)/i)?.[1]?.trim();
+  if (posMatch && posMatch !== '-') {
+    patch.posicao = posMatch;
+  }
+
+  const checkMatch = generatedText.match(/CHECK:\s*([^\n|]+)/i)?.[1]?.trim();
+  if (checkMatch && checkMatch !== '-') {
+    patch.tipoCheck = checkMatch;
+  }
+
+  const refMatch = generatedText.match(/REFERÊNCIAS\s*\(AMM\/PMA\/AD\):\s*([^\n]+)/i)?.[1]?.trim();
+  if (refMatch) {
+    patch.referencias = refMatch;
+  }
+
+  const wo1Match = generatedText.match(/-\s*WO\s*1:\s*([^\n—]+?)(?:\s+—\s+([^\n]+))?$/im);
+  if (wo1Match) {
+    const woCode = wo1Match[1]?.trim();
+    const woObs = wo1Match[2]?.trim();
+    if (woCode && woCode !== '-') patch.wo1 = woCode;
+    if (woObs) patch.wo1Obs = woObs;
+  }
+
+  return patch;
+}
+
+export function formatElapsedSinceHandover(data: string, entradaReal: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(data)) return '';
+  const [y, m, d] = data.split('-').map(Number);
+  const [hh, mm] = /^\d{2}:\d{2}$/.test(entradaReal)
+    ? entradaReal.split(':').map(Number)
+    : [0, 0];
+  const dt = new Date(y, m - 1, d, hh, mm, 0, 0);
+  const diffMs = Date.now() - dt.getTime();
+  if (Number.isNaN(diffMs) || diffMs < 0) return 'Recente';
+  const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
+  if (diffHours < 1) return 'Há menos de 1h';
+  if (diffHours < 24) return `Há ${diffHours}h`;
+  const diffDays = Math.floor(diffHours / 24);
+  const remHours = diffHours % 24;
+  return remHours > 0 ? `Há ${diffDays}d ${remHours}h` : `Há ${diffDays}d`;
+}
+
