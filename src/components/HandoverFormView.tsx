@@ -550,7 +550,18 @@ export function HandoverFormView({
         onSaved('Passagem de serviço registrada e enviada para a base.', targetText);
       }
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Erro ao salvar passagem de serviço.');
+      let msg = err instanceof Error ? err.message : 'Erro ao salvar passagem de serviço.';
+      try {
+        const parsed = JSON.parse(msg) as { error?: string };
+        if (parsed?.error) msg = parsed.error;
+      } catch {
+        // Keep original message
+      }
+      if (msg.toLowerCase().includes('missing or insufficient permissions')) {
+        msg =
+          'Permissão insuficiente para alterar este registro. Apenas o autor (enquanto não aprovado) ou um Administrador pode editar passagens.';
+      }
+      setFormError(msg);
     } finally {
       setSaving(false);
     }

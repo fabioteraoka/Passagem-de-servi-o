@@ -483,7 +483,7 @@ service cloud.firestore {
           (
             isValidHandover(incoming())
             && incoming().createdByUid == existing().createdByUid
-            && incoming().createdAt == existing().createdAt
+            && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
             && incoming().updatedAt == request.time
             && (
               (
@@ -493,8 +493,8 @@ service cloud.firestore {
                 incoming().approvedByUid == '' &&
                 incoming().approvedByName == '' &&
                 incoming().approvedAtIso == '' &&
-                incoming().createdByName == existing().createdByName &&
-                !incoming().diff(existing()).affectedKeys().hasAny(['createdByUid', 'createdByName', 'createdAt']) &&
+                (!('createdByName' in existing()) || existing().createdByName == '' || incoming().createdByName == existing().createdByName) &&
+                !incoming().diff(existing()).affectedKeys().hasAny(['createdByUid', 'createdAt']) &&
                 isActiveUser()
               ) ||
               isAdmin()
@@ -566,7 +566,7 @@ service cloud.firestore {
             isValidPublicSummary(incoming())
             && incoming().handoverId == existing().handoverId
             && incoming().createdByUid == existing().createdByUid
-            && incoming().createdAt == existing().createdAt
+            && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
             && incoming().updatedAt == request.time
             && (
               (

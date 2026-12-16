@@ -620,35 +620,90 @@ export async function updateHandoverRecord(
   const path = `handovers/${handoverId}`;
   try {
     const payload = buildValidatedPayload(draft, auditFlagsCount, auditSummary);
-    const updateData: Record<string, unknown> = {
-      ...payload,
-      updatedAt: serverTimestamp(),
-    };
-    if (!isAdminOverride) {
-      updateData.approvalStatus = 'PENDENTE';
-      updateData.approvedByUid = '';
-      updateData.approvedByName = '';
-      updateData.approvedAtIso = '';
-    }
     const handoverRef = doc(db, 'handovers', handoverId);
     const summaryRef = doc(db, 'publicHandoverSummaries', handoverId);
     const [handoverSnap, summarySnap] = await Promise.all([
       getDoc(handoverRef),
       getDoc(summaryRef),
     ]);
-    const currentApproval =
-      !isAdminOverride
-        ? 'PENDENTE'
-        : ((handoverSnap.data() as { approvalStatus?: ApprovalStatus } | undefined)
-            ?.approvalStatus || 'PENDENTE');
-    const createdByUid =
-      (handoverSnap.data() as { createdByUid?: string } | undefined)?.createdByUid ||
-      actor.uid;
 
-    await updateDoc(handoverRef, updateData);
+    if (!handoverSnap.exists()) {
+      throw new Error('Registro de passagem não encontrado no banco de dados.');
+    }
+
+    const existingData = handoverSnap.data() as Record<string, unknown>;
+    const existingApproval: ApprovalStatus =
+      existingData.approvalStatus === 'APROVADO' ||
+      existingData.approvalStatus === 'REJEITADO' ||
+      existingData.approvalStatus === 'PENDENTE'
+        ? existingData.approvalStatus
+        : 'PENDENTE';
+
+    if (!isAdminOverride && existingApproval === 'APROVADO') {
+      throw new Error(
+        'Esta passagem já foi aprovada pela gestão e não pode mais ser editada sem perfil de Administrador.'
+      );
+    }
+
+    const createdByUid =
+      typeof existingData.createdByUid === 'string'
+        ? existingData.createdByUid
+        : actor.uid;
+    const rawCreatedByName =
+      typeof existingData.createdByName === 'string' ? existingData.createdByName : '';
+    const createdByName =
+      rawCreatedByName.trim().length >= 1
+        ? sanitizeString(rawCreatedByName, FIELD_LIMITS.personNameMax)
+        : sanitizeString(actor.displayName || actor.email || 'Técnico', FIELD_LIMITS.personNameMax) ||
+          'Técnico';
+
+    const currentApproval: ApprovalStatus = !isAdminOverride ? 'PENDENTE' : existingApproval;
+
+    const approvalFields = !isAdminOverride
+      ? {
+          approvalStatus: 'PENDENTE' as ApprovalStatus,
+          approvedByUid: '',
+          approvedByName: '',
+          approvalNote:
+            typeof existingData.approvalNote === 'string'
+              ? sanitizeString(existingData.approvalNote, FIELD_LIMITS.approvalNoteMax)
+              : '',
+          approvedAtIso: '',
+        }
+      : {
+          approvalStatus: currentApproval,
+          approvedByUid:
+            typeof existingData.approvedByUid === 'string'
+              ? sanitizeString(existingData.approvedByUid, 128)
+              : '',
+          approvedByName:
+            typeof existingData.approvedByName === 'string'
+              ? sanitizeString(existingData.approvedByName, FIELD_LIMITS.personNameMax)
+              : '',
+          approvalNote:
+            typeof existingData.approvalNote === 'string'
+              ? sanitizeString(existingData.approvalNote, FIELD_LIMITS.approvalNoteMax)
+              : '',
+          approvedAtIso:
+            typeof existingData.approvedAtIso === 'string'
+              ? sanitizeString(existingData.approvedAtIso, 40)
+              : '',
+        };
+
+    await setDoc(handoverRef, {
+      createdByUid,
+      createdByName,
+      ...payload,
+      ...approvalFields,
+      createdAt: existingData.createdAt ?? serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
     if (summarySnap.exists()) {
-      await updateDoc(summaryRef, {
+      const existingSummary = summarySnap.data() as Record<string, unknown>;
+      await setDoc(summaryRef, {
         ...buildPublicSummaryFields(handoverId, createdByUid, payload, currentApproval),
+        createdAt: existingSummary.createdAt ?? serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
     } else if (currentApproval !== 'REJEITADO') {
@@ -660,12 +715,14 @@ export async function updateHandoverRecord(
     }
 
     const logId = generateDocId('log');
+    const safeActorName =
+      sanitizeString(actor.displayName || actor.email || 'Técnico', 100) || 'Técnico';
     await setDoc(doc(db, 'auditLogs', logId), {
       handoverId,
       actorUid: actor.uid,
-      actorName: sanitizeString(actor.displayName, 100),
+      actorName: safeActorName,
       action: 'EDITADO' as AuditAction,
-      note: sanitizeString(`Registro atualizado por ${actor.displayName}`, 500),
+      note: sanitizeString(`Registro atualizado por ${safeActorName}`, 500),
       createdAt: serverTimestamp(),
     });
   } catch (error) {
