@@ -622,10 +622,8 @@ export async function updateHandoverRecord(
     const payload = buildValidatedPayload(draft, auditFlagsCount, auditSummary);
     const handoverRef = doc(db, 'handovers', handoverId);
     const summaryRef = doc(db, 'publicHandoverSummaries', handoverId);
-    const [handoverSnap, summarySnap] = await Promise.all([
-      getDoc(handoverRef),
-      getDoc(summaryRef),
-    ]);
+    const handoverSnap = await getDoc(handoverRef);
+    const summarySnap = await getDoc(summaryRef).catch(() => null);
 
     if (!handoverSnap.exists()) {
       throw new Error('Registro de passagem não encontrado no banco de dados.');
@@ -699,32 +697,48 @@ export async function updateHandoverRecord(
       updatedAt: serverTimestamp(),
     });
 
-    if (summarySnap.exists()) {
-      const existingSummary = summarySnap.data() as Record<string, unknown>;
-      await setDoc(summaryRef, {
-        ...buildPublicSummaryFields(handoverId, createdByUid, payload, currentApproval),
-        createdAt: existingSummary.createdAt ?? serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else if (currentApproval !== 'REJEITADO') {
-      await setDoc(summaryRef, {
-        ...buildPublicSummaryFields(handoverId, createdByUid, payload, currentApproval),
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+    try {
+      const summaryOwnerUid = createdByUid || actor.uid;
+      if (summarySnap && summarySnap.exists()) {
+        const existingSummary = summarySnap.data() as Record<string, unknown>;
+        await setDoc(summaryRef, {
+          ...buildPublicSummaryFields(
+            handoverId,
+            typeof existingSummary.createdByUid === 'string' && existingSummary.createdByUid
+              ? existingSummary.createdByUid
+              : summaryOwnerUid,
+            payload,
+            currentApproval
+          ),
+          createdAt: existingSummary.createdAt ?? serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (currentApproval !== 'REJEITADO') {
+        await setDoc(summaryRef, {
+          ...buildPublicSummaryFields(handoverId, summaryOwnerUid, payload, currentApproval),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch {
+      // Non-fatal public summary sync
     }
 
-    const logId = generateDocId('log');
-    const safeActorName =
-      sanitizeString(actor.displayName || actor.email || 'Técnico', 100) || 'Técnico';
-    await setDoc(doc(db, 'auditLogs', logId), {
-      handoverId,
-      actorUid: actor.uid,
-      actorName: safeActorName,
-      action: 'EDITADO' as AuditAction,
-      note: sanitizeString(`Registro atualizado por ${safeActorName}`, 500),
-      createdAt: serverTimestamp(),
-    });
+    try {
+      const logId = generateDocId('log');
+      const safeActorName =
+        sanitizeString(actor.displayName || actor.email || 'Técnico', 100) || 'Técnico';
+      await setDoc(doc(db, 'auditLogs', logId), {
+        handoverId,
+        actorUid: actor.uid,
+        actorName: safeActorName,
+        action: 'EDITADO' as AuditAction,
+        note: sanitizeString(`Registro atualizado por ${safeActorName}`, 500),
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-fatal audit log write
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

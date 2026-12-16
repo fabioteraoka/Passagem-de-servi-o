@@ -351,7 +351,7 @@ service cloud.firestore {
 
     // 2. Pending Invites (Admin assigns roles before user first sign-in)
     match /pendingInvites/{inviteId} {
-      allow get: if isValidId(inviteId) && isVerifiedSignedIn() && (isAdmin() || existing().email == request.auth.token.email);
+      allow get: if isValidId(inviteId) && isVerifiedSignedIn() && (isAdmin() || (resource != null && existing().email == request.auth.token.email));
       allow list: if isVerifiedSignedIn() && (isAdmin() || existing().email == request.auth.token.email);
       allow create: if isValidId(inviteId)
         && isAdmin()
@@ -408,7 +408,7 @@ service cloud.firestore {
 
     // 4b. Bases Catalog
     match /bases/{baseId} {
-      allow get: if isValidId(baseId) && (isActiveUser() || existing().active == true);
+      allow get: if isValidId(baseId) && (isActiveUser() || (resource != null && existing().active == true));
       allow list: if (isActiveUser() && existing().active in [true, false]) || existing().active == true;
       allow create: if isValidId(baseId)
         && isAdmin()
@@ -527,7 +527,7 @@ service cloud.firestore {
 
     // 7. Public Handover Summaries (Shift Continuity Lookup without Login)
     match /publicHandoverSummaries/{summaryId} {
-      allow get: if isValidId(summaryId) && (existing().approvalStatus in ['PENDENTE', 'APROVADO'] || isActiveUser());
+      allow get: if isValidId(summaryId) && (isActiveUser() || (resource != null && existing().approvalStatus in ['PENDENTE', 'APROVADO']));
       allow list: if existing().approvalStatus in ['PENDENTE', 'APROVADO'];
 
       allow create: if isValidId(summaryId)
