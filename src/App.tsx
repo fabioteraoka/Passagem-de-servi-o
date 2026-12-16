@@ -39,6 +39,7 @@ import {
   syncMissingPublicSummaries,
 } from './services/firestoreService';
 import { HandoverDraft } from './utils/handoverLogic';
+import { IMPACTO_BRAND } from './utils/companyBranding';
 
 type AppTab = 'BASE' | 'FORM' | 'IMPORTAR' | 'AUDITORIA' | 'RELATORIOS' | 'ADMIN';
 type PublicTab = 'FORM' | 'CONSULTA';
@@ -208,6 +209,12 @@ export default function App() {
         <header className="sticky top-0 z-20 h-16 bg-white/95 backdrop-blur-xs border-b border-slate-200 px-4 sm:px-6">
           <div className="max-w-5xl mx-auto h-full flex items-center justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
+              <img
+                src={IMPACTO_BRAND.emblemUrl}
+                alt="Logo IMPACTO MNT"
+                referrerPolicy="no-referrer"
+                className="w-9 h-9 rounded-lg object-contain border border-slate-200 bg-white p-0.5 shrink-0"
+              />
               <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0">
                 IMPACTO MNT
               </span>
@@ -512,7 +519,13 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 flex">
       {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-white border-r border-slate-200 z-30">
-        <div className="h-16 px-5 border-b border-slate-200 flex items-center">
+        <div className="h-16 px-5 border-b border-slate-200 flex items-center gap-2.5">
+          <img
+            src={IMPACTO_BRAND.emblemUrl}
+            alt="Logo IMPACTO MNT"
+            referrerPolicy="no-referrer"
+            className="w-8 h-8 rounded-lg object-contain border border-slate-200 bg-white p-0.5 shrink-0"
+          />
           <span className="text-base font-bold tracking-tight text-slate-900 whitespace-nowrap">
             IMPACTO MNT
           </span>

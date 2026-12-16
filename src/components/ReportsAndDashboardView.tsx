@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -27,9 +27,15 @@ import {
   exportHandoversToExcel,
   exportHandoversToPdf,
   exportUnifiedBillingToExcel,
+  ReportLayoutPreference,
   ReportModelType,
   UnifiedBillingRow,
 } from '../utils/exporters';
+import {
+  formatMonthUpperPt,
+  getImpactoLogoPngDataUrl,
+  resolveCompanyBrandProfile,
+} from '../utils/companyBranding';
 import {
   formatMinutesToDecimalHours,
   formatMinutesToHHMM,
@@ -40,6 +46,7 @@ import {
   HandoverReportControlsPatch,
   updateHandoverReportControls,
 } from '../services/firestoreService';
+import { ReportBrandHeader } from './ReportBrandHeader';
 
 interface ReportsAndDashboardViewProps {
   currentUser: UserProfile;
@@ -114,11 +121,18 @@ export function ReportsAndDashboardView({
   const [activeModel, setActiveModel] = useState<ReportModelType>('MENSAL_COBRANCA_UNIFICADO');
   const [monthFilter, setMonthFilter] = useState(getCurrentMonthString());
   const [mechanicFilterKey, setMechanicFilterKey] = useState('TODOS');
+  const [layoutPreference, setLayoutPreference] =
+    useState<ReportLayoutPreference>('AUTO_EMPRESA');
+  const [exportingKind, setExportingKind] = useState<string | null>(null);
 
   const [rowDrafts, setRowDrafts] = useState<Record<string, InlineEditDraft>>({});
   const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
   const [savingRowId, setSavingRowId] = useState<string | null>(null);
   const [inlineError, setInlineError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void getImpactoLogoPngDataUrl();
+  }, []);
 
   const uniqueBases = useMemo(
     () =>
@@ -248,7 +262,48 @@ export function ReportsAndDashboardView({
     scopeFilter === 'APROVADOS' ? 'Somente Aprovados' : 'Aprovados + Pendentes'
   }`;
 
+  const effectiveBrandProfile = useMemo(() => {
+    let targetName = companyFilter;
+    if (targetName === 'TODAS') {
+      const distinct = Array.from(
+        new Set(reportRecords.map((r) => r.empresa).filter(Boolean))
+      );
+      if (distinct.length === 1) {
+        targetName = distinct[0];
+      }
+    }
+    const match = companies.find(
+      (c) => c.name.toLowerCase() === targetName.toLowerCase()
+    );
+    return resolveCompanyBrandProfile(targetName, match?.code);
+  }, [companyFilter, reportRecords, companies]);
+
+  const effectiveLayoutKey =
+    layoutPreference === 'UNIFICADO'
+      ? 'UNIFICADO'
+      : effectiveBrandProfile.layoutKey;
+
+  const brandedReportTitle = effectiveBrandProfile.buildReportTitle(
+    baseFilter,
+    companyFilter === 'TODAS' && effectiveBrandProfile.key === 'TODAS'
+  );
+  const brandedMonthLabel = formatMonthUpperPt(monthFilter, periodLabel);
+
   const canValidate = currentUser.role === 'aprovador' || currentUser.role === 'admin';
+
+  const runExport = async (kind: string, fn: () => Promise<void>) => {
+    setExportingKind(kind);
+    setInlineError(null);
+    try {
+      await fn();
+    } catch (err) {
+      setInlineError(
+        err instanceof Error ? err.message : 'Erro ao gerar arquivo de exportação.'
+      );
+    } finally {
+      setExportingKind(null);
+    }
+  };
 
   const getRowDraft = (row: UnifiedBillingRow): InlineEditDraft =>
     rowDrafts[row.handoverId] || createDraftFromRow(row);
@@ -341,60 +396,75 @@ export function ReportsAndDashboardView({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={reportRecords.length === 0}
+              disabled={reportRecords.length === 0 || exportingKind !== null}
               onClick={() =>
-                exportHandoversToPdf(
-                  activeModel,
-                  reportRecords,
-                  companies,
-                  periodLabel,
-                  filterSummary,
-                  {
-                    monthFilter,
-                    mechanicFilterKey,
-                    mechanicLabel: selectedMechanicLabel,
-                    mechanicsCatalog: mechanics,
-                    baseFilter,
-                  }
+                void runExport('PDF', () =>
+                  exportHandoversToPdf(
+                    activeModel,
+                    reportRecords,
+                    companies,
+                    periodLabel,
+                    filterSummary,
+                    {
+                      monthFilter,
+                      mechanicFilterKey,
+                      mechanicLabel: selectedMechanicLabel,
+                      mechanicsCatalog: mechanics,
+                      baseFilter,
+                      companyFilter,
+                      layoutPreference,
+                    }
+                  )
                 )
               }
-              className="min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-[#0F4C81] hover:bg-[#0c3c66] disabled:opacity-40 rounded-xl flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              className="min-h-[44px] px-4 py-2 text-xs font-semibold text-white hover:opacity-95 disabled:opacity-40 rounded-xl flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              style={{ backgroundColor: effectiveBrandProfile.primaryHex }}
             >
               <FileText className="w-4 h-4" />
-              <span>Exportar PDF</span>
+              <span>{exportingKind === 'PDF' ? 'Gerando PDF...' : 'Exportar PDF'}</span>
             </button>
             <button
               type="button"
               disabled={
-                activeModel === 'MENSAL_COBRANCA_UNIFICADO'
+                exportingKind !== null ||
+                (activeModel === 'MENSAL_COBRANCA_UNIFICADO'
                   ? unifiedReport.rows.length === 0
-                  : reportRecords.length === 0
+                  : reportRecords.length === 0)
               }
               onClick={() => {
                 if (activeModel === 'MENSAL_COBRANCA_UNIFICADO') {
-                  exportUnifiedBillingToExcel(
-                    reportRecords,
-                    mechanics,
-                    {
-                      monthFilter,
-                      baseFilter,
-                      companyFilter,
-                      periodLabel,
-                    },
-                    'COMPLETO_PCP'
+                  void runExport('EXCEL_PCP', () =>
+                    exportUnifiedBillingToExcel(
+                      reportRecords,
+                      mechanics,
+                      {
+                        monthFilter,
+                        baseFilter,
+                        companyFilter,
+                        periodLabel,
+                        companiesCatalog: companies,
+                        layoutPreference,
+                      },
+                      'COMPLETO_PCP'
+                    )
                   );
                 } else {
-                  exportHandoversToExcel(reportRecords, companies, periodLabel, {
-                    monthFilter,
-                    mechanicFilterKey,
-                  });
+                  void runExport('EXCEL_PCP', () =>
+                    exportHandoversToExcel(reportRecords, companies, periodLabel, {
+                      monthFilter,
+                      mechanicFilterKey,
+                      companyFilter,
+                    })
+                  );
                 }
               }}
               className="min-h-[44px] px-4 py-2 text-xs font-semibold text-emerald-900 bg-emerald-100 hover:bg-emerald-200 disabled:opacity-40 rounded-xl flex items-center gap-2 cursor-pointer whitespace-nowrap"
             >
               <FileSpreadsheet className="w-4 h-4" />
               <span>
-                {activeModel === 'MENSAL_COBRANCA_UNIFICADO'
+                {exportingKind === 'EXCEL_PCP'
+                  ? 'Gerando Excel...'
+                  : activeModel === 'MENSAL_COBRANCA_UNIFICADO'
                   ? 'Excel Completo (PCP)'
                   : 'Exportar Excel (.xlsx)'}
               </span>
@@ -402,24 +472,32 @@ export function ReportsAndDashboardView({
             {activeModel === 'MENSAL_COBRANCA_UNIFICADO' && (
               <button
                 type="button"
-                disabled={unifiedReport.rows.length === 0}
+                disabled={unifiedReport.rows.length === 0 || exportingKind !== null}
                 onClick={() =>
-                  exportUnifiedBillingToExcel(
-                    reportRecords,
-                    mechanics,
-                    {
-                      monthFilter,
-                      baseFilter,
-                      companyFilter,
-                      periodLabel,
-                    },
-                    'CLIENTE'
+                  void runExport('EXCEL_CLIENTE', () =>
+                    exportUnifiedBillingToExcel(
+                      reportRecords,
+                      mechanics,
+                      {
+                        monthFilter,
+                        baseFilter,
+                        companyFilter,
+                        periodLabel,
+                        companiesCatalog: companies,
+                        layoutPreference,
+                      },
+                      'CLIENTE'
+                    )
                   )
                 }
                 className="min-h-[44px] px-4 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 rounded-xl flex items-center gap-2 cursor-pointer whitespace-nowrap"
               >
                 <Download className="w-4 h-4" />
-                <span>Excel Cliente (Limpo)</span>
+                <span>
+                  {exportingKind === 'EXCEL_CLIENTE'
+                    ? 'Gerando Excel...'
+                    : 'Excel Cliente (Limpo)'}
+                </span>
               </button>
             )}
           </div>
@@ -650,29 +728,85 @@ export function ReportsAndDashboardView({
 
           <button
             type="button"
-            disabled={reportRecords.length === 0}
+            disabled={reportRecords.length === 0 || exportingKind !== null}
             onClick={() =>
-              exportHandoversToPdf(
-                activeModel,
-                reportRecords,
-                companies,
-                periodLabel,
-                filterSummary,
-                {
-                  monthFilter,
-                  mechanicFilterKey,
-                  mechanicLabel: selectedMechanicLabel,
-                  mechanicsCatalog: mechanics,
-                  baseFilter,
-                }
+              void runExport('PDF_MODEL', () =>
+                exportHandoversToPdf(
+                  activeModel,
+                  reportRecords,
+                  companies,
+                  periodLabel,
+                  filterSummary,
+                  {
+                    monthFilter,
+                    mechanicFilterKey,
+                    mechanicLabel: selectedMechanicLabel,
+                    mechanicsCatalog: mechanics,
+                    baseFilter,
+                    companyFilter,
+                    layoutPreference,
+                  }
+                )
               )
             }
             className="self-start sm:self-auto min-h-[38px] px-3.5 py-1.5 text-xs font-semibold text-[#0F4C81] bg-sky-50 hover:bg-sky-100 disabled:opacity-40 rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>Baixar PDF deste modelo</span>
+            <span>{exportingKind === 'PDF_MODEL' ? 'Gerando...' : 'Baixar PDF deste modelo'}</span>
           </button>
         </div>
+
+        {/* Visual Corporate Header: IMPACTO MNT + Selected Client Airline */}
+        <ReportBrandHeader
+          profile={effectiveBrandProfile}
+          reportTitle={brandedReportTitle}
+          monthLabel={brandedMonthLabel}
+          baseLabel={baseFilter === 'TODAS' ? 'TODAS BASES' : baseFilter}
+          activeLayoutLabel={
+            effectiveLayoutKey === 'UNIFICADO'
+              ? 'Modelo Unificado (Todos Operadores)'
+              : effectiveBrandProfile.layoutLabel
+          }
+          metrics={
+            activeModel === 'MENSAL_COBRANCA_UNIFICADO'
+              ? [
+                  { label: 'TOTAL DE ITENS', value: String(unifiedReport.totals.count), highlight: true },
+                  { label: 'FATURÁVEIS', value: String(unifiedReport.totals.billableCount) },
+                  {
+                    label: 'DURAÇÃO',
+                    value: formatMinutesToHHMM(unifiedReport.totals.durationMinutes),
+                  },
+                  {
+                    label: 'HE ATRASO / GT',
+                    value: formatMinutesToHHMM(unifiedReport.totals.overtimeScheduleMinutes),
+                  },
+                  {
+                    label: 'HE MANUTENÇÃO',
+                    value: formatMinutesToHHMM(unifiedReport.totals.overtimeMaintenanceMinutes),
+                  },
+                  {
+                    label: 'HE GERAL',
+                    value: formatMinutesToHHMM(unifiedReport.totals.heGeralMinutes),
+                    highlight: true,
+                  },
+                ]
+              : [
+                  { label: 'ATENDIMENTOS', value: String(reportRecords.length), highlight: true },
+                  {
+                    label: 'HORAS AERONAVE',
+                    value: `${formatMinutesToDecimalHours(totals.durationMin)}h`,
+                  },
+                  {
+                    label: 'HOMEM-HORA (HH)',
+                    value: `${formatMinutesToDecimalHours(totals.manHoursMin)}h`,
+                    highlight: true,
+                  },
+                  { label: 'HE GERAL', value: formatMinutesToHHMM(totals.overtimeMin) },
+                  { label: 'OPERADORES', value: String(companyRows.length) },
+                  { label: 'ESCOPO', value: scopeFilter === 'APROVADOS' ? 'APROVADOS' : 'GERAL' },
+                ]
+          }
+        />
 
         {/* Model: Unified Monthly Billing Report */}
         {activeModel === 'MENSAL_COBRANCA_UNIFICADO' && (
@@ -702,88 +836,102 @@ export function ReportsAndDashboardView({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-3 text-xs">
-                  <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg">
-                    <div className="text-[10px] text-slate-500">Atend.</div>
-                    <div className="font-mono font-bold tabular-nums text-slate-900">
-                      {unifiedReport.totals.count}
+                {effectiveBrandProfile.layoutKey !== 'UNIFICADO' && (
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                      Formato das Colunas
+                    </label>
+                    <div className="flex items-center gap-1 p-1 bg-white border border-slate-200 rounded-lg">
+                      <button
+                        type="button"
+                        onClick={() => setLayoutPreference('AUTO_EMPRESA')}
+                        className={`min-h-[30px] px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                          layoutPreference === 'AUTO_EMPRESA'
+                            ? 'text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                        style={
+                          layoutPreference === 'AUTO_EMPRESA'
+                            ? { backgroundColor: effectiveBrandProfile.primaryHex }
+                            : undefined
+                        }
+                      >
+                        Padrão {effectiveBrandProfile.shortCode}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLayoutPreference('UNIFICADO')}
+                        className={`min-h-[30px] px-2.5 py-1 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                          layoutPreference === 'UNIFICADO'
+                            ? 'bg-slate-900 text-white'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Unificado
+                      </button>
                     </div>
                   </div>
-                  <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg">
-                    <div className="text-[10px] text-slate-500">Faturáveis</div>
-                    <div className="font-mono font-bold tabular-nums text-emerald-700">
-                      {unifiedReport.totals.billableCount}
-                    </div>
-                  </div>
-                  <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg">
-                    <div className="text-[10px] text-slate-500">Duração</div>
-                    <div className="font-mono font-bold tabular-nums text-slate-900">
-                      {formatMinutesToHHMM(unifiedReport.totals.durationMinutes)}
-                    </div>
-                  </div>
-                  <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg">
-                    <div className="text-[10px] text-slate-500">HE Atraso</div>
-                    <div className="font-mono font-bold tabular-nums text-slate-700">
-                      {formatMinutesToHHMM(unifiedReport.totals.overtimeScheduleMinutes)}
-                    </div>
-                  </div>
-                  <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg">
-                    <div className="text-[10px] text-slate-500">HE Manut.</div>
-                    <div className="font-mono font-bold tabular-nums text-slate-700">
-                      {formatMinutesToHHMM(unifiedReport.totals.overtimeMaintenanceMinutes)}
-                    </div>
-                  </div>
-                  <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg">
-                    <div className="text-[10px] text-slate-500">HE Geral</div>
-                    <div className="font-mono font-bold tabular-nums text-[#0F4C81]">
-                      {formatMinutesToHHMM(unifiedReport.totals.heGeralMinutes)}
-                    </div>
-                  </div>
-                </div>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  disabled={unifiedReport.rows.length === 0}
+                  disabled={unifiedReport.rows.length === 0 || exportingKind !== null}
                   onClick={() =>
-                    exportUnifiedBillingToExcel(
-                      reportRecords,
-                      mechanics,
-                      {
-                        monthFilter,
-                        baseFilter,
-                        companyFilter,
-                        periodLabel,
-                      },
-                      'COMPLETO_PCP'
+                    void runExport('EXCEL_PCP_INLINE', () =>
+                      exportUnifiedBillingToExcel(
+                        reportRecords,
+                        mechanics,
+                        {
+                          monthFilter,
+                          baseFilter,
+                          companyFilter,
+                          periodLabel,
+                          companiesCatalog: companies,
+                          layoutPreference,
+                        },
+                        'COMPLETO_PCP'
+                      )
                     )
                   }
                   className="min-h-[40px] px-3.5 py-1.5 text-xs font-semibold text-emerald-950 bg-emerald-100 hover:bg-emerald-200 disabled:opacity-40 rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>Excel Completo (PCP)</span>
+                  <span>
+                    {exportingKind === 'EXCEL_PCP_INLINE'
+                      ? 'Gerando...'
+                      : 'Excel Completo (PCP)'}
+                  </span>
                 </button>
                 <button
                   type="button"
-                  disabled={unifiedReport.rows.length === 0}
+                  disabled={unifiedReport.rows.length === 0 || exportingKind !== null}
                   onClick={() =>
-                    exportUnifiedBillingToExcel(
-                      reportRecords,
-                      mechanics,
-                      {
-                        monthFilter,
-                        baseFilter,
-                        companyFilter,
-                        periodLabel,
-                      },
-                      'CLIENTE'
+                    void runExport('EXCEL_CLIENT_INLINE', () =>
+                      exportUnifiedBillingToExcel(
+                        reportRecords,
+                        mechanics,
+                        {
+                          monthFilter,
+                          baseFilter,
+                          companyFilter,
+                          periodLabel,
+                          companiesCatalog: companies,
+                          layoutPreference,
+                        },
+                        'CLIENTE'
+                      )
                     )
                   }
                   className="min-h-[40px] px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" />
-                  <span>Excel Cliente (Limpo)</span>
+                  <span>
+                    {exportingKind === 'EXCEL_CLIENT_INLINE'
+                      ? 'Gerando...'
+                      : 'Excel Cliente (Limpo)'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -799,23 +947,72 @@ export function ReportsAndDashboardView({
                 Nenhum atendimento encontrado para os filtros e mês selecionados.
               </p>
             ) : (
-              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <div
+                className="overflow-x-auto border rounded-xl"
+                style={{ borderColor: effectiveBrandProfile.borderHex }}
+              >
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
-                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
-                      <th className="py-2.5 px-3 whitespace-nowrap">Data / Base / Cia</th>
-                      <th className="py-2.5 px-3 whitespace-nowrap">Nº O&apos;S / Matrícula</th>
-                      <th className="py-2.5 px-3 whitespace-nowrap">ARR / DEP</th>
-                      <th className="py-2.5 px-3 whitespace-nowrap">Atend. / Equipe</th>
-                      <th className="py-2.5 px-3 whitespace-nowrap">Horário / Dur.</th>
-                      <th className="py-2.5 px-3 whitespace-nowrap text-right">HE Geral</th>
-                      <th className="py-2.5 px-3 min-w-[220px]">Adicionais / Resumo</th>
+                    <tr
+                      className="text-[11px] font-semibold text-white"
+                      style={{ backgroundColor: effectiveBrandProfile.primaryHex }}
+                    >
+                      <th className="py-2.5 px-3 whitespace-nowrap">
+                        {effectiveLayoutKey === 'UNIFICADO'
+                          ? 'DATA / BASE / CIA'
+                          : 'DATA'}
+                      </th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">
+                        {effectiveLayoutKey === 'UNIFICADO'
+                          ? "Nº O'S / MATRÍCULA"
+                          : "Nº O'S / AERONAVE"}
+                      </th>
+                      {effectiveLayoutKey !== 'KALITTA' &&
+                        effectiveLayoutKey !== 'ORBITAL_WAMOS' && (
+                          <th className="py-2.5 px-3 whitespace-nowrap">
+                            {effectiveLayoutKey === 'ATLAS' ||
+                            effectiveLayoutKey === 'KOREAN_AVION'
+                              ? 'VOO CHEGADA / SAÍDA'
+                              : 'ARR / DEP'}
+                          </th>
+                        )}
+                      <th className="py-2.5 px-3 whitespace-nowrap">
+                        {effectiveLayoutKey === 'EUROATLANTIC' ||
+                        effectiveLayoutKey === 'ORBITAL_WAMOS'
+                          ? 'CHECK / EQUIPE'
+                          : 'SERVIÇO EXEC. / EQUIPE'}
+                      </th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">
+                        {effectiveLayoutKey === 'ATLAS'
+                          ? 'INICIO / TÉRMINO / DUR.'
+                          : 'INICIO / TÉRMINO'}
+                      </th>
+                      <th className="py-2.5 px-3 whitespace-nowrap text-right">
+                        {effectiveLayoutKey === 'ORBITAL_WAMOS'
+                          ? 'OVERTIME'
+                          : effectiveLayoutKey === 'KOREAN_AVION'
+                          ? 'HH 2 EXTRA'
+                          : effectiveLayoutKey === 'ATLAS' ||
+                            effectiveLayoutKey === 'KALITTA'
+                          ? 'HE SCHED / MANUT.'
+                          : 'HE GERAL'}
+                      </th>
+                      <th className="py-2.5 px-3 min-w-[220px]">
+                        {effectiveLayoutKey === 'ATLAS' ||
+                        effectiveLayoutKey === 'KOREAN_AVION'
+                          ? 'ADICIONAIS / OBSERVAÇÃO'
+                          : effectiveLayoutKey === 'ORBITAL_WAMOS'
+                          ? "TAREFAS O'S / RESUMO"
+                          : 'ADICIONAIS / RESUMO'}
+                      </th>
                       {canValidate && (
                         <>
-                          <th className="py-2.5 px-3 whitespace-nowrap">Cobrar?</th>
-                          <th className="py-2.5 px-3 whitespace-nowrap text-center">O&apos;S / Másc.</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap">COBRAR?</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap text-center">
+                            O&apos;S / MÁSC.
+                          </th>
                           <th className="py-2.5 px-3 min-w-[150px]">OBS PCP</th>
-                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Ações</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">AÇÕES</th>
                         </>
                       )}
                     </tr>
@@ -855,39 +1052,42 @@ export function ReportsAndDashboardView({
                               </div>
                             </td>
 
-                            <td className="py-2.5 px-3 whitespace-nowrap">
-                              {canValidate ? (
-                                <div className="space-y-1 w-24">
-                                  <input
-                                    type="text"
-                                    value={d.arrInfo}
-                                    onChange={(e) =>
-                                      updateRowDraft(row, { arrInfo: e.target.value })
-                                    }
-                                    placeholder={row.arrInfo}
-                                    maxLength={FIELD_LIMITS.arrDepInfoMax}
-                                    aria-label={`ARR ${row.matricula}`}
-                                    className="w-full px-1.5 py-1 text-[11px] font-mono border border-slate-300 rounded bg-white"
-                                  />
-                                  <input
-                                    type="text"
-                                    value={d.depInfo}
-                                    onChange={(e) =>
-                                      updateRowDraft(row, { depInfo: e.target.value })
-                                    }
-                                    placeholder={row.depInfo}
-                                    maxLength={FIELD_LIMITS.arrDepInfoMax}
-                                    aria-label={`DEP ${row.matricula}`}
-                                    className="w-full px-1.5 py-1 text-[11px] font-mono border border-slate-300 rounded bg-white"
-                                  />
-                                </div>
-                              ) : (
-                                <div className="font-mono text-[11px] text-slate-700">
-                                  <div>ARR: {row.arrInfo}</div>
-                                  <div>DEP: {row.depInfo}</div>
-                                </div>
-                              )}
-                            </td>
+                            {(effectiveLayoutKey !== 'KALITTA' &&
+                              effectiveLayoutKey !== 'ORBITAL_WAMOS') && (
+                              <td className="py-2.5 px-3 whitespace-nowrap">
+                                {canValidate ? (
+                                  <div className="space-y-1 w-24">
+                                    <input
+                                      type="text"
+                                      value={d.arrInfo}
+                                      onChange={(e) =>
+                                        updateRowDraft(row, { arrInfo: e.target.value })
+                                      }
+                                      placeholder={row.arrInfo}
+                                      maxLength={FIELD_LIMITS.arrDepInfoMax}
+                                      aria-label={`ARR ${row.matricula}`}
+                                      className="w-full px-1.5 py-1 text-[11px] font-mono border border-slate-300 rounded bg-white"
+                                    />
+                                    <input
+                                      type="text"
+                                      value={d.depInfo}
+                                      onChange={(e) =>
+                                        updateRowDraft(row, { depInfo: e.target.value })
+                                      }
+                                      placeholder={row.depInfo}
+                                      maxLength={FIELD_LIMITS.arrDepInfoMax}
+                                      aria-label={`DEP ${row.matricula}`}
+                                      className="w-full px-1.5 py-1 text-[11px] font-mono border border-slate-300 rounded bg-white"
+                                    />
+                                  </div>
+                                ) : (
+                                  <div className="font-mono text-[11px] text-slate-700">
+                                    <div>ARR: {row.arrInfo}</div>
+                                    <div>DEP: {row.depInfo}</div>
+                                  </div>
+                                )}
+                              </td>
+                            )}
 
                             <td className="py-2.5 px-3">
                               <div className="font-semibold text-slate-900">{row.tipoCheck}</div>
@@ -1029,7 +1229,15 @@ export function ReportsAndDashboardView({
 
                           {canValidate && expanded && (
                             <tr className="bg-slate-50/90">
-                              <td colSpan={11} className="p-3 border-t border-slate-200">
+                              <td
+                                colSpan={
+                                  effectiveLayoutKey === 'KALITTA' ||
+                                  effectiveLayoutKey === 'ORBITAL_WAMOS'
+                                    ? 10
+                                    : 11
+                                }
+                                className="p-3 border-t border-slate-200"
+                              >
                                 <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                                   <div>
                                     <label className="block text-[11px] font-medium text-slate-600 mb-1">
@@ -1128,16 +1336,33 @@ export function ReportsAndDashboardView({
                     })}
                   </tbody>
                   <tfoot>
-                    <tr className="border-t-2 border-slate-300 bg-slate-50 text-xs font-bold text-slate-900">
+                    <tr
+                      className="border-t-2 text-xs font-bold text-slate-900"
+                      style={{
+                        backgroundColor: effectiveBrandProfile.tintHex,
+                        borderColor: effectiveBrandProfile.primaryHex,
+                      }}
+                    >
                       <td className="py-3 px-3">TOTAIS</td>
-                      <td className="py-3 px-3" colSpan={3}>
+                      <td
+                        className="py-3 px-3"
+                        colSpan={
+                          effectiveLayoutKey === 'KALITTA' ||
+                          effectiveLayoutKey === 'ORBITAL_WAMOS'
+                            ? 2
+                            : 3
+                        }
+                      >
                         {unifiedReport.totals.count} atendimento(s) ·{' '}
                         {unifiedReport.totals.billableCount} faturável(is)
                       </td>
                       <td className="py-3 px-3 font-mono tabular-nums">
                         {formatMinutesToHHMM(unifiedReport.totals.durationMinutes)}
                       </td>
-                      <td className="py-3 px-3 text-right font-mono tabular-nums text-[#0F4C81]">
+                      <td
+                        className="py-3 px-3 text-right font-mono tabular-nums"
+                        style={{ color: effectiveBrandProfile.primaryHex }}
+                      >
                         {formatMinutesToHHMM(unifiedReport.totals.heGeralMinutes)}
                       </td>
                       <td className="py-3 px-3" colSpan={canValidate ? 5 : 1} />
