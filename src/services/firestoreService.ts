@@ -19,6 +19,7 @@ import {
   AuditAction,
   AuditLog,
   BaseItem,
+  BillableStatus,
   CompanyItem,
   FIELD_LIMITS,
   HandoverRecord,
@@ -30,7 +31,10 @@ import {
 } from '../types/handover';
 import {
   computeDurationMinutes,
+  formatMinutesToHHMM,
   generateHandoverText,
+  getTeamOvertimeArray,
+  getTotalOvertimeMinutesFromRecord,
   HandoverDraft,
   parseOvertimeMinutes,
   sanitizeString,
@@ -39,6 +43,45 @@ import {
 function generateDocId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
   return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+export function normalizeHandoverRecord(
+  id: string,
+  raw: Record<string, unknown>
+): HandoverRecord {
+  const data = raw as unknown as Omit<HandoverRecord, 'id'>;
+  const teamNames = Array.isArray(data.teamNames) ? data.teamNames : [];
+  const teamCodes = Array.isArray(data.teamCodes) ? data.teamCodes : [];
+  const overtimeMinutes = Math.max(0, Number(data.overtimeMinutes) || 0);
+  const teamOvertimeMinutes = getTeamOvertimeArray(
+    Math.max(1, teamNames.length),
+    Array.isArray(data.teamOvertimeMinutes) ? data.teamOvertimeMinutes : undefined,
+    overtimeMinutes
+  );
+  const rawBillable = data.billable;
+  const billable: BillableStatus =
+    rawBillable === 'SIM' || rawBillable === 'NAO' || rawBillable === 'N/A'
+      ? rawBillable
+      : 'SIM';
+
+  return {
+    ...data,
+    id,
+    teamNames,
+    teamCodes,
+    teamOvertimeMinutes,
+    overtimeScheduleMinutes: Math.max(0, Number(data.overtimeScheduleMinutes) || 0),
+    overtimeMaintenanceMinutes: Math.max(0, Number(data.overtimeMaintenanceMinutes) || 0),
+    additionalServices: typeof data.additionalServices === 'string' ? data.additionalServices : '',
+    arrInfo: typeof data.arrInfo === 'string' ? data.arrInfo : '',
+    depInfo: typeof data.depInfo === 'string' ? data.depInfo : '',
+    billable,
+    osReceived: Boolean(data.osReceived),
+    maskReceived: Boolean(data.maskReceived),
+    pcpObs: typeof data.pcpObs === 'string' ? data.pcpObs : '',
+    reportSummaryOverride:
+      typeof data.reportSummaryOverride === 'string' ? data.reportSummaryOverride : '',
+  };
 }
 
 export async function fetchAllHandovers(maxRows = 250): Promise<HandoverRecord[]> {
@@ -51,7 +94,7 @@ export async function fetchAllHandovers(maxRows = 250): Promise<HandoverRecord[]
     );
     const snap = await getDocs(q);
     return snap.docs
-      .map((d) => ({ ...(d.data() as Omit<HandoverRecord, 'id'>), id: d.id }))
+      .map((d) => normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>))
       .sort((a, b) => b.data.localeCompare(a.data));
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
@@ -330,21 +373,45 @@ function buildValidatedPayload(
   auditSummary: string
 ) {
   const durationMinutes = computeDurationMinutes(draft.entradaReal, draft.saidaReal);
-  const overtimeMinutes = parseOvertimeMinutes(draft.horaExtra);
-  const teamPairs = draft.teamNames
+  const rawTeamEntries = draft.teamNames
     .map((n, idx) => ({
       name: sanitizeString(n, FIELD_LIMITS.personNameMax),
       code: sanitizeString(draft.teamCodes[idx] || '-', FIELD_LIMITS.codImpMax) || '-',
+      ot: Math.max(0, Math.min(1440, Math.round(Number(draft.teamOvertimeMinutes?.[idx]) || 0))),
     }))
     .filter((p) => p.name.length > 0)
     .slice(0, 8);
 
-  if (teamPairs.length === 0) {
+  if (rawTeamEntries.length === 0) {
     throw new Error('Selecione pelo menos 1 técnico na equipe.');
   }
 
-  const cleanTeamNames = teamPairs.map((p) => p.name);
-  const cleanTeamCodes = teamPairs.map((p) => p.code);
+  const cleanTeamNames = rawTeamEntries.map((p) => p.name);
+  const cleanTeamCodes = rawTeamEntries.map((p) => p.code);
+  const draftTotalOt = parseOvertimeMinutes(draft.horaExtra);
+  const hasExplicitTeamOt = rawTeamEntries.some((p) => p.ot > 0);
+  const cleanTeamOvertimeMinutes = hasExplicitTeamOt
+    ? rawTeamEntries.map((p) => p.ot)
+    : rawTeamEntries.map((_, i) => (i === 0 ? Math.min(1440, draftTotalOt) : 0));
+
+  const overtimeScheduleMinutes = Math.max(
+    0,
+    Math.min(10000, Math.round(Number(draft.overtimeScheduleMinutes) || 0))
+  );
+  const overtimeMaintenanceMinutes = Math.max(
+    0,
+    Math.min(10000, Math.round(Number(draft.overtimeMaintenanceMinutes) || 0))
+  );
+  const overtimeMinutes = Math.min(
+    10000,
+    getTotalOvertimeMinutesFromRecord({
+      overtimeMinutes: draftTotalOt,
+      teamOvertimeMinutes: hasExplicitTeamOt ? cleanTeamOvertimeMinutes : undefined,
+      overtimeScheduleMinutes,
+      overtimeMaintenanceMinutes,
+    })
+  );
+  const normalizedHoraExtra = formatMinutesToHHMM(Math.min(5999, overtimeMinutes));
 
   const cleanBase = sanitizeString((draft.base || '').toUpperCase(), FIELD_LIMITS.baseMax);
   const cleanEmpresa = sanitizeString(draft.empresa || '', FIELD_LIMITS.empresaMax);
@@ -370,8 +437,12 @@ function buildValidatedPayload(
   }
 
   const totalManHoursMinutes = durationMinutes * cleanTeamNames.length;
+  const cleanBillable: BillableStatus =
+    draft.billable === 'SIM' || draft.billable === 'NAO' || draft.billable === 'N/A'
+      ? draft.billable
+      : 'SIM';
+
   const normalizedDraft: HandoverDraft = {
-    ...draft,
     base: cleanBase,
     empresa: cleanEmpresa,
     matricula: cleanMatricula,
@@ -395,16 +466,36 @@ function buildValidatedPayload(
     entradaReal: cleanEntrada,
     saidaReal: cleanSaida,
     releaseNum: sanitizeString(draft.releaseNum || '', FIELD_LIMITS.releaseMax),
-    horaExtra: sanitizeString(draft.horaExtra || '', 5),
+    horaExtra: normalizedHoraExtra,
     referencias: sanitizeString(draft.referencias || '', FIELD_LIMITS.referenciasMax),
+    taskParabrisas: draft.taskParabrisas,
+    taskCalibragemRodas: draft.taskCalibragemRodas,
+    taskOleoIdg: draft.taskOleoIdg,
+    taskOleoMotores: draft.taskOleoMotores,
+    taskOleoHidraulico: draft.taskOleoHidraulico,
+    taskOleoApu: draft.taskOleoApu,
+    taskOxigenio: draft.taskOxigenio,
+    taskDespreservacao: draft.taskDespreservacao,
     materialEmbarcado: sanitizeString(draft.materialEmbarcado || '', FIELD_LIMITS.materialMax),
     outrosServicos: sanitizeString(draft.outrosServicos || '', FIELD_LIMITS.outrosMax),
     pendenciasProximoTurno: sanitizeString(draft.pendenciasProximoTurno || '', FIELD_LIMITS.pendenciasMax),
+    serviceStage: draft.serviceStage,
     whereStopped: sanitizeString(draft.whereStopped || '', FIELD_LIMITS.whereStoppedMax),
     nextResponsibleName: sanitizeString(draft.nextResponsibleName || '', FIELD_LIMITS.personNameMax),
     nextResponsibleCodImp: sanitizeString(draft.nextResponsibleCodImp || '', FIELD_LIMITS.codImpMax),
     teamNames: cleanTeamNames,
     teamCodes: cleanTeamCodes.map((c) => c || '-'),
+    teamOvertimeMinutes: cleanTeamOvertimeMinutes,
+    overtimeScheduleMinutes,
+    overtimeMaintenanceMinutes,
+    additionalServices: sanitizeString(draft.additionalServices || '', FIELD_LIMITS.additionalServicesMax),
+    arrInfo: sanitizeString(draft.arrInfo || '', FIELD_LIMITS.arrDepInfoMax),
+    depInfo: sanitizeString(draft.depInfo || '', FIELD_LIMITS.arrDepInfoMax),
+    billable: cleanBillable,
+    osReceived: Boolean(draft.osReceived),
+    maskReceived: Boolean(draft.maskReceived),
+    pcpObs: sanitizeString(draft.pcpObs || '', FIELD_LIMITS.pcpObsMax),
+    reportSummaryOverride: sanitizeString(draft.reportSummaryOverride || '', FIELD_LIMITS.reportSummaryMax),
   };
 
   const generatedText = generateHandoverText(normalizedDraft);
@@ -630,6 +721,74 @@ export async function decideHandoverApproval(
       note: sanitizeString(note || `Registro ${decision.toLowerCase()}`, 500),
       createdAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export interface HandoverReportControlsPatch {
+  arrInfo: string;
+  depInfo: string;
+  billable: BillableStatus;
+  osReceived: boolean;
+  maskReceived: boolean;
+  pcpObs: string;
+  reportSummaryOverride: string;
+  additionalServices: string;
+  overtimeScheduleMinutes: number;
+  overtimeMaintenanceMinutes: number;
+}
+
+export async function updateHandoverReportControls(
+  handoverId: string,
+  controls: HandoverReportControlsPatch,
+  actor: UserProfile
+): Promise<void> {
+  const path = `handovers/${handoverId}`;
+  try {
+    const cleanBillable: BillableStatus =
+      controls.billable === 'SIM' || controls.billable === 'NAO' || controls.billable === 'N/A'
+        ? controls.billable
+        : 'SIM';
+    await updateDoc(doc(db, 'handovers', handoverId), {
+      arrInfo: sanitizeString(controls.arrInfo, FIELD_LIMITS.arrDepInfoMax),
+      depInfo: sanitizeString(controls.depInfo, FIELD_LIMITS.arrDepInfoMax),
+      billable: cleanBillable,
+      osReceived: Boolean(controls.osReceived),
+      maskReceived: Boolean(controls.maskReceived),
+      pcpObs: sanitizeString(controls.pcpObs, FIELD_LIMITS.pcpObsMax),
+      reportSummaryOverride: sanitizeString(
+        controls.reportSummaryOverride,
+        FIELD_LIMITS.reportSummaryMax
+      ),
+      additionalServices: sanitizeString(
+        controls.additionalServices,
+        FIELD_LIMITS.additionalServicesMax
+      ),
+      overtimeScheduleMinutes: Math.max(
+        0,
+        Math.min(10000, Math.round(Number(controls.overtimeScheduleMinutes) || 0))
+      ),
+      overtimeMaintenanceMinutes: Math.max(
+        0,
+        Math.min(10000, Math.round(Number(controls.overtimeMaintenanceMinutes) || 0))
+      ),
+      updatedAt: serverTimestamp(),
+    });
+
+    try {
+      const logId = generateDocId('log');
+      await setDoc(doc(db, 'auditLogs', logId), {
+        handoverId,
+        actorUid: actor.uid,
+        actorName: sanitizeString(actor.displayName || 'Aprovador', 100) || 'Aprovador',
+        action: 'EDITADO' as AuditAction,
+        note: sanitizeString('Controles PCP / Relatório Mensal atualizados', 500),
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-fatal audit log write
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

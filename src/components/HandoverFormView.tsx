@@ -17,6 +17,7 @@ import {
 } from '../data/catalogDefaults';
 import {
   BaseItem,
+  BillableStatus,
   CompanyItem,
   FIELD_LIMITS,
   HandoverRecord,
@@ -36,7 +37,10 @@ import {
   formatMinutesToDecimalHours,
   formatMinutesToHHMM,
   generateHandoverText,
+  getTeamOvertimeArray,
+  getTotalOvertimeMinutesFromRecord,
   HandoverDraft,
+  parseFlexibleDurationHHMM,
   parseOvertimeMinutes,
   summarizeAuditIssues,
 } from '../utils/handoverLogic';
@@ -63,6 +67,74 @@ function getTodayDateString(): string {
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function DurationInput({
+  minutes,
+  onChangeMinutes,
+  ariaLabel,
+  placeholder = '00:00',
+  className = '',
+  maxMinutes = 10000,
+  readOnly = false,
+}: {
+  minutes: number;
+  onChangeMinutes: (mins: number) => void;
+  ariaLabel?: string;
+  placeholder?: string;
+  className?: string;
+  maxMinutes?: number;
+  readOnly?: boolean;
+}) {
+  const [text, setText] = useState(() => (minutes > 0 ? formatMinutesToHHMM(minutes) : ''));
+
+  useEffect(() => {
+    setText(minutes > 0 ? formatMinutesToHHMM(minutes) : '');
+  }, [minutes]);
+
+  const commitText = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      onChangeMinutes(0);
+      setText('');
+      return;
+    }
+    let parsed = 0;
+    if (/^\d{1,3}$/.test(trimmed)) {
+      parsed = Number(trimmed) * 60;
+    } else {
+      parsed = parseFlexibleDurationHHMM(trimmed);
+    }
+    const clamped = Math.max(0, Math.min(maxMinutes, parsed));
+    onChangeMinutes(clamped);
+    setText(clamped > 0 ? formatMinutesToHHMM(clamped) : '');
+  };
+
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      readOnly={readOnly}
+      value={text}
+      placeholder={placeholder}
+      aria-label={ariaLabel}
+      maxLength={6}
+      onChange={(e) => {
+        const val = e.target.value;
+        setText(val);
+        if (/^\d{1,3}:\d{2}$/.test(val.trim())) {
+          const parsed = Math.max(0, Math.min(maxMinutes, parseFlexibleDurationHHMM(val)));
+          onChangeMinutes(parsed);
+        } else if (!val.trim()) {
+          onChangeMinutes(0);
+        }
+      }}
+      onBlur={(e) => {
+        if (!readOnly) commitText(e.target.value);
+      }}
+      className={className}
+    />
+  );
 }
 
 export function HandoverFormView({
@@ -134,6 +206,21 @@ export function HandoverFormView({
           editingRecord.teamCodes.length > 0
             ? editingRecord.teamCodes
             : [currentUser?.codImp || '-'],
+        teamOvertimeMinutes: getTeamOvertimeArray(
+          Math.max(1, editingRecord.teamNames.length),
+          editingRecord.teamOvertimeMinutes,
+          editingRecord.overtimeMinutes
+        ),
+        overtimeScheduleMinutes: editingRecord.overtimeScheduleMinutes || 0,
+        overtimeMaintenanceMinutes: editingRecord.overtimeMaintenanceMinutes || 0,
+        additionalServices: editingRecord.additionalServices || '',
+        arrInfo: editingRecord.arrInfo || '',
+        depInfo: editingRecord.depInfo || '',
+        billable: editingRecord.billable || 'SIM',
+        osReceived: Boolean(editingRecord.osReceived),
+        maskReceived: Boolean(editingRecord.maskReceived),
+        pcpObs: editingRecord.pcpObs || '',
+        reportSummaryOverride: editingRecord.reportSummaryOverride || '',
       };
     }
 
@@ -150,6 +237,23 @@ export function HandoverFormView({
       (preferredBase && activeBases.some((b) => b.code === preferredBase)
         ? preferredBase
         : activeBases[0]?.code) || 'GRU';
+
+    const resolvedTeamNames =
+      continuationTemplate?.teamNames && continuationTemplate.teamNames.length > 0
+        ? continuationTemplate.teamNames
+        : currentUser
+        ? defaultMech
+          ? [defaultMech.name]
+          : [activeMechanics[0]?.name || currentUser.displayName]
+        : [''];
+    const resolvedTeamCodes =
+      continuationTemplate?.teamCodes && continuationTemplate.teamCodes.length > 0
+        ? continuationTemplate.teamCodes
+        : currentUser
+        ? defaultMech
+          ? [defaultMech.codImp]
+          : [activeMechanics[0]?.codImp || currentUser.codImp || '-']
+        : [''];
 
     return {
       base: defaultBase,
@@ -192,22 +296,23 @@ export function HandoverFormView({
       whereStopped: continuationTemplate?.whereStopped || '',
       nextResponsibleName: continuationTemplate?.nextResponsibleName || '',
       nextResponsibleCodImp: continuationTemplate?.nextResponsibleCodImp || '',
-      teamNames:
-        continuationTemplate?.teamNames && continuationTemplate.teamNames.length > 0
-          ? continuationTemplate.teamNames
-          : currentUser
-          ? defaultMech
-            ? [defaultMech.name]
-            : [activeMechanics[0]?.name || currentUser.displayName]
-          : [''],
-      teamCodes:
-        continuationTemplate?.teamCodes && continuationTemplate.teamCodes.length > 0
-          ? continuationTemplate.teamCodes
-          : currentUser
-          ? defaultMech
-            ? [defaultMech.codImp]
-            : [activeMechanics[0]?.codImp || currentUser.codImp || '-']
-          : [''],
+      teamNames: resolvedTeamNames,
+      teamCodes: resolvedTeamCodes,
+      teamOvertimeMinutes: getTeamOvertimeArray(
+        resolvedTeamNames.length,
+        continuationTemplate?.teamOvertimeMinutes,
+        parseOvertimeMinutes(continuationTemplate?.horaExtra || '00:00')
+      ),
+      overtimeScheduleMinutes: continuationTemplate?.overtimeScheduleMinutes || 0,
+      overtimeMaintenanceMinutes: continuationTemplate?.overtimeMaintenanceMinutes || 0,
+      additionalServices: continuationTemplate?.additionalServices || '',
+      arrInfo: continuationTemplate?.arrInfo || '',
+      depInfo: continuationTemplate?.depInfo || '',
+      billable: continuationTemplate?.billable || 'SIM',
+      osReceived: Boolean(continuationTemplate?.osReceived),
+      maskReceived: Boolean(continuationTemplate?.maskReceived),
+      pcpObs: continuationTemplate?.pcpObs || '',
+      reportSummaryOverride: continuationTemplate?.reportSummaryOverride || '',
     };
   }, [editingRecord, continuationTemplate, currentUser, activeCompanies, activeMechanics, activeBases]);
 
@@ -277,8 +382,24 @@ export function HandoverFormView({
   );
 
   const overtimeMinutes = useMemo(
-    () => parseOvertimeMinutes(draft.horaExtra),
-    [draft.horaExtra]
+    () =>
+      getTotalOvertimeMinutesFromRecord({
+        overtimeMinutes: parseOvertimeMinutes(draft.horaExtra),
+        teamOvertimeMinutes: draft.teamOvertimeMinutes,
+        overtimeScheduleMinutes: draft.overtimeScheduleMinutes,
+        overtimeMaintenanceMinutes: draft.overtimeMaintenanceMinutes,
+      }),
+    [
+      draft.horaExtra,
+      draft.teamOvertimeMinutes,
+      draft.overtimeScheduleMinutes,
+      draft.overtimeMaintenanceMinutes,
+    ]
+  );
+
+  const hasPerMechanicOvertime = useMemo(
+    () => (draft.teamOvertimeMinutes || []).some((m) => m > 0),
+    [draft.teamOvertimeMinutes]
   );
 
   const validTeamCount = useMemo(
@@ -347,16 +468,41 @@ export function HandoverFormView({
       ...prev,
       teamNames: [...prev.teamNames, ''],
       teamCodes: [...prev.teamCodes, ''],
+      teamOvertimeMinutes: [...(prev.teamOvertimeMinutes || []), 0],
     }));
   };
 
   const removeTeamSlot = (index: number) => {
     if (draft.teamNames.length <= 1) return;
-    setDraft((prev) => ({
-      ...prev,
-      teamNames: prev.teamNames.filter((_, i) => i !== index),
-      teamCodes: prev.teamCodes.filter((_, i) => i !== index),
-    }));
+    setDraft((prev) => {
+      const nextOvertime = (prev.teamOvertimeMinutes || []).filter((_, i) => i !== index);
+      const sum = nextOvertime.reduce((acc, m) => acc + Math.max(0, Number(m) || 0), 0);
+      return {
+        ...prev,
+        teamNames: prev.teamNames.filter((_, i) => i !== index),
+        teamCodes: prev.teamCodes.filter((_, i) => i !== index),
+        teamOvertimeMinutes: nextOvertime,
+        horaExtra: sum > 0 ? formatMinutesToHHMM(Math.min(5999, sum)) : prev.horaExtra,
+      };
+    });
+  };
+
+  const handleTeamOvertimeChange = (index: number, minutes: number) => {
+    setPendingContinuationConfirm(false);
+    setDraft((prev) => {
+      const currentArr = getTeamOvertimeArray(
+        prev.teamNames.length,
+        prev.teamOvertimeMinutes,
+        0
+      );
+      currentArr[index] = Math.max(0, Math.min(1440, Math.round(minutes)));
+      const sum = currentArr.reduce((acc, m) => acc + m, 0);
+      return {
+        ...prev,
+        teamOvertimeMinutes: currentArr,
+        horaExtra: formatMinutesToHHMM(Math.min(5999, sum)),
+      };
+    });
   };
 
   const handleNextResponsibleChange = (selectedName: string) => {
@@ -852,12 +998,19 @@ export function HandoverFormView({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1.5">Hora extra (hh:mm)</label>
-            <input
-              type="time"
-              value={draft.horaExtra}
-              onChange={(e) => updateField('horaExtra', e.target.value)}
-              className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              HE Geral (hh:mm){hasPerMechanicOvertime ? ' · somada' : ''}
+            </label>
+            <DurationInput
+              minutes={overtimeMinutes}
+              readOnly={hasPerMechanicOvertime}
+              onChangeMinutes={(mins) =>
+                updateField('horaExtra', formatMinutesToHHMM(Math.min(5999, mins)))
+              }
+              ariaLabel="Hora extra geral"
+              className={`w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-[#0F4C81] ${
+                hasPerMechanicOvertime ? 'bg-slate-100 text-slate-800 font-semibold' : 'bg-white'
+              }`}
             />
           </div>
         </div>
@@ -895,18 +1048,55 @@ export function HandoverFormView({
           })}
         </div>
 
-        <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1.5">
-            Referências (AMM / PMA / AD / compliance)
-          </label>
-          <input
-            type="text"
-            value={draft.referencias}
-            onChange={(e) => updateField('referencias', e.target.value)}
-            maxLength={FIELD_LIMITS.referenciasMax}
-            placeholder="Ex: AMM 12-12-00, AD 2024-15-03..."
-            className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
-          />
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div className="md:col-span-2">
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              Referências (AMM / PMA / AD / compliance)
+            </label>
+            <input
+              type="text"
+              value={draft.referencias}
+              onChange={(e) => updateField('referencias', e.target.value)}
+              maxLength={FIELD_LIMITS.referenciasMax}
+              placeholder="Ex: AMM 12-12-00, AD 2024-15-03..."
+              className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              Serviços Adicionais (N2, Lift, DDT, Pino/Fone)
+            </label>
+            <input
+              type="text"
+              value={draft.additionalServices || ''}
+              onChange={(e) => updateField('additionalServices', e.target.value)}
+              maxLength={FIELD_LIMITS.additionalServicesMax}
+              placeholder="Ex: 1x Garrafa de Nitrogênio, Lift c/ Operador..."
+              className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              HE Atraso / Ground Time (hh:mm · opcional)
+            </label>
+            <DurationInput
+              minutes={draft.overtimeScheduleMinutes || 0}
+              onChangeMinutes={(mins) => updateField('overtimeScheduleMinutes', mins)}
+              ariaLabel="Hora extra atraso ou ground time"
+              className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <label className="block text-xs font-medium text-slate-700 mb-1.5">
+              HE Manutenção / AOG (hh:mm · opcional)
+            </label>
+            <DurationInput
+              minutes={draft.overtimeMaintenanceMinutes || 0}
+              onChangeMinutes={(mins) => updateField('overtimeMaintenanceMinutes', mins)}
+              ariaLabel="Hora extra manutenção"
+              className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
+            />
+          </div>
         </div>
       </section>
 
@@ -1089,15 +1279,20 @@ export function HandoverFormView({
         </div>
 
         <div className="space-y-3 pt-2">
-          <div className="flex items-center justify-between">
-            <label className="text-xs font-semibold text-slate-800">
-              Equipe Executante (Cód. IMP automático) *
-            </label>
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <label className="text-xs font-semibold text-slate-800">
+                Equipe Executante (Cód. IMP e HE individual) *
+              </label>
+              <p className="text-[11px] text-slate-500">
+                Informe a hora extra de cada mecânico no campo HE (hh:mm) quando aplicável.
+              </p>
+            </div>
             {draft.teamNames.length < 8 && (
               <button
                 type="button"
                 onClick={addTeamSlot}
-                className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-[#0F4C81] bg-sky-50 hover:bg-sky-100 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[38px] px-3 py-1.5 text-xs font-medium text-[#0F4C81] bg-sky-50 hover:bg-sky-100 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer shrink-0"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Adicionar técnico</span>
@@ -1105,16 +1300,16 @@ export function HandoverFormView({
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
             {draft.teamNames.map((name, idx) => (
               <div key={idx} className="flex items-center gap-2">
-                <span className="text-xs font-mono text-slate-500 w-14 shrink-0">
+                <span className="text-xs font-mono text-slate-500 w-12 shrink-0">
                   Téc {idx + 1}
                 </span>
                 <select
                   value={name}
                   onChange={(e) => handleTeamMechanicChange(idx, e.target.value)}
-                  className="flex-1 min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
+                  className="flex-1 min-w-0 min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
                   required={idx === 0}
                 >
                   <option value="">Selecione o mecânico...</option>
@@ -1129,14 +1324,22 @@ export function HandoverFormView({
                   readOnly
                   value={draft.teamCodes[idx] || '-'}
                   aria-label={`Cód. IMP Técnico ${idx + 1}`}
-                  className="w-20 min-h-[44px] px-2.5 py-2 text-sm text-center font-mono bg-slate-100 border border-slate-200 rounded-lg text-slate-800"
+                  className="w-16 min-h-[44px] px-2 py-2 text-xs text-center font-mono bg-slate-100 border border-slate-200 rounded-lg text-slate-800 shrink-0"
+                />
+                <DurationInput
+                  minutes={draft.teamOvertimeMinutes?.[idx] || 0}
+                  maxMinutes={1440}
+                  onChangeMinutes={(mins) => handleTeamOvertimeChange(idx, mins)}
+                  placeholder="HE 00:00"
+                  ariaLabel={`HE Técnico ${idx + 1}`}
+                  className="w-20 min-h-[44px] px-2 py-2 text-xs text-center font-mono tabular-nums bg-white border border-slate-300 rounded-lg text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0F4C81] shrink-0"
                 />
                 {draft.teamNames.length > 1 && (
                   <button
                     type="button"
                     onClick={() => removeTeamSlot(idx)}
                     aria-label="Remover técnico"
-                    className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-500 hover:text-red-700 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
+                    className="min-h-[44px] min-w-[40px] flex items-center justify-center text-slate-500 hover:text-red-700 rounded-lg hover:bg-red-50 transition-colors cursor-pointer shrink-0"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -1146,6 +1349,112 @@ export function HandoverFormView({
           </div>
         </div>
       </section>
+
+      {!isPublicMode && currentUser && (currentUser.role === 'admin' || currentUser.role === 'aprovador') && (
+        <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-4">
+          <div className="border-b border-slate-100 pb-3">
+            <h3 className="text-base font-semibold text-slate-900">
+              Controle PCP &amp; Relatório Mensal (Opcional — Aprovador/Admin)
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Campos auxiliares de cobrança e conferência. Podem ser deixados em branco e editados depois no Relatório Mensal ou na planilha.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                ARR TIME / PNT
+              </label>
+              <input
+                type="text"
+                value={draft.arrInfo || ''}
+                onChange={(e) => updateField('arrInfo', e.target.value)}
+                maxLength={FIELD_LIMITS.arrDepInfoMax}
+                placeholder="Ex: PNT / 15:38"
+                className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                DEP TIME / SOLO
+              </label>
+              <input
+                type="text"
+                value={draft.depInfo || ''}
+                onChange={(e) => updateField('depInfo', e.target.value)}
+                maxLength={FIELD_LIMITS.arrDepInfoMax}
+                placeholder="Ex: SOLO / 23:33"
+                className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white font-mono focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Cobrar Atendimento?
+              </label>
+              <select
+                value={draft.billable || 'SIM'}
+                onChange={(e) => updateField('billable', e.target.value as BillableStatus)}
+                className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
+              >
+                <option value="SIM">SIM</option>
+                <option value="NAO">NÃO</option>
+                <option value="N/A">N/A</option>
+              </select>
+            </div>
+
+            <div className="flex flex-col justify-end gap-2 pb-1">
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.osReceived)}
+                  onChange={(e) => updateField('osReceived', e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 accent-[#0F4C81]"
+                />
+                <span>O.S. Recebida</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(draft.maskReceived)}
+                  onChange={(e) => updateField('maskReceived', e.target.checked)}
+                  className="w-4 h-4 rounded border-slate-300 accent-[#0F4C81]"
+                />
+                <span>Máscara do Atendimento</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">OBS PCP</label>
+              <input
+                type="text"
+                value={draft.pcpObs || ''}
+                onChange={(e) => updateField('pcpObs', e.target.value)}
+                maxLength={FIELD_LIMITS.pcpObsMax}
+                placeholder="Observação interna de faturamento / PCP..."
+                className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1.5">
+                Resumo Personalizado p/ Relatório (opcional)
+              </label>
+              <input
+                type="text"
+                value={draft.reportSummaryOverride || ''}
+                onChange={(e) => updateField('reportSummaryOverride', e.target.value)}
+                maxLength={FIELD_LIMITS.reportSummaryMax}
+                placeholder="Deixe vazio para consolidar automaticamente WOs, check e pendências"
+                className="w-full min-h-[44px] px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
+              />
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* 05. Auditoria Automática e Texto da Passagem */}
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-5">

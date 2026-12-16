@@ -34,6 +34,7 @@ import {
   fetchCompanies,
   fetchMechanics,
   fetchPublicHandoverSummaries,
+  normalizeHandoverRecord,
   seedDefaultCatalogsIfAdmin,
   syncMissingPublicSummaries,
 } from './services/firestoreService';
@@ -157,10 +158,7 @@ export default function App() {
       q,
       (snapshot) => {
         const list = snapshot.docs
-          .map((d) => ({
-            ...(d.data() as Omit<HandoverRecord, 'id'>),
-            id: d.id,
-          }))
+          .map((d) => normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>))
           .sort((a, b) => b.data.localeCompare(a.data));
         setHandovers(list);
         setLoadingHandovers(false);
@@ -694,8 +692,10 @@ export default function App() {
               currentUser={profile}
               handovers={handovers}
               companies={companies}
+              mechanics={mechanics}
               bases={bases}
               onGoToApproval={() => setActiveTab('AUDITORIA')}
+              onNotify={showToast}
             />
           )}
 

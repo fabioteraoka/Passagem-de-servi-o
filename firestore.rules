@@ -143,7 +143,7 @@ service cloud.firestore {
     }
 
     function isValidHandoverKeys(d) {
-      return d.keys().size() == 57
+      return d.keys().size() == 68
         && d.keys().hasAll([
           'createdByUid', 'createdByName', 'base', 'empresa', 'matricula', 'data',
           'voo', 'tipoAc', 'origem', 'destino', 'posicao', 'combustivelKg',
@@ -160,6 +160,11 @@ service cloud.firestore {
           'totalManHoursMinutes', 'generatedText', 'approvalStatus',
           'approvedByUid', 'approvedByName', 'approvalNote', 'approvedAtIso',
           'auditFlagsCount', 'auditSummary', 'createdAt', 'updatedAt'
+        ])
+        && d.keys().hasAll([
+          'teamOvertimeMinutes', 'overtimeScheduleMinutes', 'overtimeMaintenanceMinutes',
+          'additionalServices', 'arrInfo', 'depInfo', 'billable',
+          'osReceived', 'maskReceived', 'pcpObs', 'reportSummaryOverride'
         ]);
     }
 
@@ -207,8 +212,20 @@ service cloud.firestore {
         && d.nextResponsibleCodImp is string && d.nextResponsibleCodImp.size() <= 10
         && d.teamNames is list && d.teamNames.size() >= 1 && d.teamNames.size() <= 8 && d.teamNames[0] is string && d.teamNames[0].size() <= 100
         && d.teamCodes is list && d.teamCodes.size() >= 1 && d.teamCodes.size() <= 8 && d.teamCodes[0] is string && d.teamCodes[0].size() <= 10
+        && d.teamOvertimeMinutes is list && d.teamOvertimeMinutes.size() >= 1 && d.teamOvertimeMinutes.size() <= 8
+        && d.teamOvertimeMinutes[0] is int && d.teamOvertimeMinutes[0] >= 0 && d.teamOvertimeMinutes[0] <= 1440
+        && d.overtimeScheduleMinutes is int && d.overtimeScheduleMinutes >= 0 && d.overtimeScheduleMinutes <= 10000
+        && d.overtimeMaintenanceMinutes is int && d.overtimeMaintenanceMinutes >= 0 && d.overtimeMaintenanceMinutes <= 10000
+        && d.additionalServices is string && d.additionalServices.size() <= 300
+        && d.arrInfo is string && d.arrInfo.size() <= 30
+        && d.depInfo is string && d.depInfo.size() <= 30
+        && d.billable in ['SIM', 'NAO', 'N/A']
+        && d.osReceived is bool
+        && d.maskReceived is bool
+        && d.pcpObs is string && d.pcpObs.size() <= 500
+        && d.reportSummaryOverride is string && d.reportSummaryOverride.size() <= 1500
         && d.durationMinutes is int && d.durationMinutes >= 0 && d.durationMinutes <= 1440
-        && d.overtimeMinutes is int && d.overtimeMinutes >= 0 && d.overtimeMinutes <= 1440
+        && d.overtimeMinutes is int && d.overtimeMinutes >= 0 && d.overtimeMinutes <= 10000
         && d.totalManHoursMinutes is int && d.totalManHoursMinutes >= 0 && d.totalManHoursMinutes <= 20000
         && d.generatedText is string && d.generatedText.size() <= 6000
         && d.approvalStatus in ['PENDENTE', 'APROVADO', 'REJEITADO']
@@ -441,6 +458,25 @@ service cloud.firestore {
             && incoming().approvedAtIso is string && incoming().approvedAtIso.size() <= 40
             && incoming().auditFlagsCount is int && incoming().auditFlagsCount >= 0 && incoming().auditFlagsCount <= 50
             && incoming().auditSummary is string && incoming().auditSummary.size() <= 600
+            && incoming().updatedAt == request.time
+            && isApprover()
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'arrInfo', 'depInfo', 'billable', 'osReceived', 'maskReceived',
+              'pcpObs', 'reportSummaryOverride', 'additionalServices',
+              'overtimeScheduleMinutes', 'overtimeMaintenanceMinutes', 'updatedAt'
+            ])
+            && incoming().arrInfo is string && incoming().arrInfo.size() <= 30
+            && incoming().depInfo is string && incoming().depInfo.size() <= 30
+            && incoming().billable in ['SIM', 'NAO', 'N/A']
+            && incoming().osReceived is bool
+            && incoming().maskReceived is bool
+            && incoming().pcpObs is string && incoming().pcpObs.size() <= 500
+            && incoming().reportSummaryOverride is string && incoming().reportSummaryOverride.size() <= 1500
+            && incoming().additionalServices is string && incoming().additionalServices.size() <= 300
+            && incoming().overtimeScheduleMinutes is int && incoming().overtimeScheduleMinutes >= 0 && incoming().overtimeScheduleMinutes <= 10000
+            && incoming().overtimeMaintenanceMinutes is int && incoming().overtimeMaintenanceMinutes >= 0 && incoming().overtimeMaintenanceMinutes <= 10000
             && incoming().updatedAt == request.time
             && isApprover()
           ) ||

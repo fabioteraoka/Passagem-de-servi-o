@@ -1,24 +1,67 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, Download, FileSpreadsheet, FileText } from 'lucide-react';
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  Save,
+} from 'lucide-react';
 import { SERVICE_STAGE_LABELS } from '../data/catalogDefaults';
-import { BaseItem, CompanyItem, HandoverRecord, UserProfile } from '../types/handover';
+import {
+  BaseItem,
+  BillableStatus,
+  CompanyItem,
+  FIELD_LIMITS,
+  HandoverRecord,
+  MechanicItem,
+  UserProfile,
+} from '../types/handover';
 import {
   buildCompanyBillingSummaries,
   buildMechanicDailyRows,
   buildMechanicDailySubtotals,
   buildMechanicSummaries,
+  buildUnifiedMonthlyBillingData,
   exportHandoversToExcel,
   exportHandoversToPdf,
+  exportUnifiedBillingToExcel,
   ReportModelType,
+  UnifiedBillingRow,
 } from '../utils/exporters';
-import { formatMinutesToDecimalHours, formatMinutesToHHMM } from '../utils/handoverLogic';
+import {
+  formatMinutesToDecimalHours,
+  formatMinutesToHHMM,
+  getTotalOvertimeMinutesFromRecord,
+  parseFlexibleDurationHHMM,
+} from '../utils/handoverLogic';
+import {
+  HandoverReportControlsPatch,
+  updateHandoverReportControls,
+} from '../services/firestoreService';
 
 interface ReportsAndDashboardViewProps {
   currentUser: UserProfile;
   handovers: HandoverRecord[];
   companies: CompanyItem[];
+  mechanics: MechanicItem[];
   bases: BaseItem[];
   onGoToApproval: () => void;
+  onNotify?: (msg: string) => void;
+}
+
+interface InlineEditDraft {
+  arrInfo: string;
+  depInfo: string;
+  billable: BillableStatus;
+  osReceived: boolean;
+  maskReceived: boolean;
+  pcpObs: string;
+  reportSummaryOverride: string;
+  additionalServices: string;
+  scheduleText: string;
+  maintenanceText: string;
 }
 
 function getCurrentMonthString(): string {
@@ -26,21 +69,56 @@ function getCurrentMonthString(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
+function createDraftFromRow(row: UnifiedBillingRow): InlineEditDraft {
+  return {
+    arrInfo: row.record.arrInfo || '',
+    depInfo: row.record.depInfo || '',
+    billable: row.record.billable || 'SIM',
+    osReceived: Boolean(row.record.osReceived),
+    maskReceived: Boolean(row.record.maskReceived),
+    pcpObs: row.record.pcpObs || '',
+    reportSummaryOverride: row.record.reportSummaryOverride || '',
+    additionalServices: row.record.additionalServices || '',
+    scheduleText:
+      row.overtimeScheduleMinutes > 0
+        ? formatMinutesToHHMM(row.overtimeScheduleMinutes)
+        : '',
+    maintenanceText:
+      row.overtimeMaintenanceMinutes > 0
+        ? formatMinutesToHHMM(row.overtimeMaintenanceMinutes)
+        : '',
+  };
+}
+
+function parseDurationTextToMinutes(raw: string): number {
+  const trimmed = raw.trim();
+  if (!trimmed) return 0;
+  if (/^\d{1,3}$/.test(trimmed)) return Math.min(10000, Number(trimmed) * 60);
+  return Math.min(10000, parseFlexibleDurationHHMM(trimmed));
+}
+
 export function ReportsAndDashboardView({
   currentUser,
   handovers,
   companies,
+  mechanics,
   bases,
   onGoToApproval,
+  onNotify,
 }: ReportsAndDashboardViewProps) {
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
   const [baseFilter, setBaseFilter] = useState('TODAS');
   const [companyFilter, setCompanyFilter] = useState('TODAS');
   const [scopeFilter, setScopeFilter] = useState<'APROVADOS' | 'VALIDOS'>('APROVADOS');
-  const [activeModel, setActiveModel] = useState<ReportModelType>('MENSAL_MECANICO_DIARIO');
+  const [activeModel, setActiveModel] = useState<ReportModelType>('MENSAL_COBRANCA_UNIFICADO');
   const [monthFilter, setMonthFilter] = useState(getCurrentMonthString());
   const [mechanicFilterKey, setMechanicFilterKey] = useState('TODOS');
+
+  const [rowDrafts, setRowDrafts] = useState<Record<string, InlineEditDraft>>({});
+  const [expandedRows, setExpandedRows] = useState<Record<string, boolean>>({});
+  const [savingRowId, setSavingRowId] = useState<string | null>(null);
+  const [inlineError, setInlineError] = useState<string | null>(null);
 
   const uniqueBases = useMemo(
     () =>
@@ -81,6 +159,16 @@ export function ReportsAndDashboardView({
     }
     return periodRecords.filter((h) => h.approvalStatus !== 'REJEITADO');
   }, [periodRecords, scopeFilter]);
+
+  const unifiedReport = useMemo(
+    () =>
+      buildUnifiedMonthlyBillingData(reportRecords, mechanics, {
+        monthFilter,
+        baseFilter,
+        variant: 'COMPLETO_PCP',
+      }),
+    [reportRecords, mechanics, monthFilter, baseFilter]
+  );
 
   const mechanicOptions = useMemo(() => {
     const map = new Map<string, { key: string; label: string }>();
@@ -126,7 +214,10 @@ export function ReportsAndDashboardView({
   const totals = useMemo(() => {
     const durationMin = reportRecords.reduce((acc, r) => acc + r.durationMinutes, 0);
     const manHoursMin = reportRecords.reduce((acc, r) => acc + r.totalManHoursMinutes, 0);
-    const overtimeMin = reportRecords.reduce((acc, r) => acc + r.overtimeMinutes, 0);
+    const overtimeMin = reportRecords.reduce(
+      (acc, r) => acc + getTotalOvertimeMinutesFromRecord(r),
+      0
+    );
     return { durationMin, manHoursMin, overtimeMin };
   }, [reportRecords]);
 
@@ -145,8 +236,12 @@ export function ReportsAndDashboardView({
       ? 'Todos os Mecânicos'
       : mechanicOptions.find((m) => m.key === mechanicFilterKey)?.label || mechanicFilterKey;
 
+  const isMonthlyModel =
+    activeModel === 'MENSAL_COBRANCA_UNIFICADO' ||
+    activeModel === 'MENSAL_MECANICO_DIARIO';
+
   const periodLabel =
-    activeModel === 'MENSAL_MECANICO_DIARIO' && monthFilter
+    isMonthlyModel && monthFilter
       ? monthFilter
       : `${dateFrom || 'Inicio'}_a_${dateTo || 'Atual'}`;
   const filterSummary = `Base: ${baseFilter} · Empresa: ${companyFilter} · Escopo: ${
@@ -155,6 +250,80 @@ export function ReportsAndDashboardView({
 
   const canValidate = currentUser.role === 'aprovador' || currentUser.role === 'admin';
 
+  const getRowDraft = (row: UnifiedBillingRow): InlineEditDraft =>
+    rowDrafts[row.handoverId] || createDraftFromRow(row);
+
+  const updateRowDraft = (
+    row: UnifiedBillingRow,
+    patch: Partial<InlineEditDraft>
+  ) => {
+    setInlineError(null);
+    setRowDrafts((prev) => ({
+      ...prev,
+      [row.handoverId]: {
+        ...(prev[row.handoverId] || createDraftFromRow(row)),
+        ...patch,
+      },
+    }));
+  };
+
+  const isRowDirty = (row: UnifiedBillingRow): boolean => {
+    const edited = rowDrafts[row.handoverId];
+    if (!edited) return false;
+    const baseline = createDraftFromRow(row);
+    return (
+      edited.arrInfo !== baseline.arrInfo ||
+      edited.depInfo !== baseline.depInfo ||
+      edited.billable !== baseline.billable ||
+      edited.osReceived !== baseline.osReceived ||
+      edited.maskReceived !== baseline.maskReceived ||
+      edited.pcpObs !== baseline.pcpObs ||
+      edited.reportSummaryOverride !== baseline.reportSummaryOverride ||
+      edited.additionalServices !== baseline.additionalServices ||
+      edited.scheduleText !== baseline.scheduleText ||
+      edited.maintenanceText !== baseline.maintenanceText
+    );
+  };
+
+  const handleSaveRow = async (row: UnifiedBillingRow) => {
+    const draft = getRowDraft(row);
+    const controls: HandoverReportControlsPatch = {
+      arrInfo: draft.arrInfo,
+      depInfo: draft.depInfo,
+      billable: draft.billable,
+      osReceived: draft.osReceived,
+      maskReceived: draft.maskReceived,
+      pcpObs: draft.pcpObs,
+      reportSummaryOverride: draft.reportSummaryOverride,
+      additionalServices: draft.additionalServices,
+      overtimeScheduleMinutes: parseDurationTextToMinutes(draft.scheduleText),
+      overtimeMaintenanceMinutes: parseDurationTextToMinutes(draft.maintenanceText),
+    };
+
+    setSavingRowId(row.handoverId);
+    setInlineError(null);
+    try {
+      await updateHandoverReportControls(row.handoverId, controls, currentUser);
+      setRowDrafts((prev) => {
+        const next = { ...prev };
+        delete next[row.handoverId];
+        return next;
+      });
+      onNotify?.(`Controles PCP salvos para ${row.matricula} (${row.dataFormatted}).`);
+    } catch (err) {
+      let msg = err instanceof Error ? err.message : 'Erro ao atualizar controles PCP.';
+      try {
+        const parsed = JSON.parse(msg) as { error?: string };
+        if (parsed?.error) msg = parsed.error;
+      } catch {
+        // keep original
+      }
+      setInlineError(`Não foi possível salvar ${row.matricula}: ${msg}`);
+    } finally {
+      setSavingRowId(null);
+    }
+  };
+
   return (
     <div className="space-y-6 pb-20 lg:pb-8">
       {/* Filter & Export Header */}
@@ -162,10 +331,10 @@ export function ReportsAndDashboardView({
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold text-slate-900">
-              Painel Gerencial e Produtividade
+              Painel Gerencial e Relatório Mensal de Cobrança
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Apuração de horas por mecânico (mensal e dia a dia), Homem-Hora por empresa e exportação em PDF e Excel.
+              Emissão unificada para faturamento (EuroAtlantic, Atlas, Kalitta, Wamos, Korean), conferência PCP e produtividade por mecânico.
             </p>
           </div>
 
@@ -184,28 +353,75 @@ export function ReportsAndDashboardView({
                     monthFilter,
                     mechanicFilterKey,
                     mechanicLabel: selectedMechanicLabel,
+                    mechanicsCatalog: mechanics,
+                    baseFilter,
                   }
                 )
               }
               className="min-h-[44px] px-4 py-2 text-xs font-semibold text-white bg-[#0F4C81] hover:bg-[#0c3c66] disabled:opacity-40 rounded-xl flex items-center gap-2 cursor-pointer whitespace-nowrap"
             >
               <FileText className="w-4 h-4" />
-              <span>Exportar PDF (Modelo Selecionado)</span>
+              <span>Exportar PDF</span>
             </button>
             <button
               type="button"
-              disabled={reportRecords.length === 0}
-              onClick={() =>
-                exportHandoversToExcel(reportRecords, companies, periodLabel, {
-                  monthFilter,
-                  mechanicFilterKey,
-                })
+              disabled={
+                activeModel === 'MENSAL_COBRANCA_UNIFICADO'
+                  ? unifiedReport.rows.length === 0
+                  : reportRecords.length === 0
               }
+              onClick={() => {
+                if (activeModel === 'MENSAL_COBRANCA_UNIFICADO') {
+                  exportUnifiedBillingToExcel(
+                    reportRecords,
+                    mechanics,
+                    {
+                      monthFilter,
+                      baseFilter,
+                      companyFilter,
+                      periodLabel,
+                    },
+                    'COMPLETO_PCP'
+                  );
+                } else {
+                  exportHandoversToExcel(reportRecords, companies, periodLabel, {
+                    monthFilter,
+                    mechanicFilterKey,
+                  });
+                }
+              }}
               className="min-h-[44px] px-4 py-2 text-xs font-semibold text-emerald-900 bg-emerald-100 hover:bg-emerald-200 disabled:opacity-40 rounded-xl flex items-center gap-2 cursor-pointer whitespace-nowrap"
             >
               <FileSpreadsheet className="w-4 h-4" />
-              <span>Exportar Excel (.xlsx)</span>
+              <span>
+                {activeModel === 'MENSAL_COBRANCA_UNIFICADO'
+                  ? 'Excel Completo (PCP)'
+                  : 'Exportar Excel (.xlsx)'}
+              </span>
             </button>
+            {activeModel === 'MENSAL_COBRANCA_UNIFICADO' && (
+              <button
+                type="button"
+                disabled={unifiedReport.rows.length === 0}
+                onClick={() =>
+                  exportUnifiedBillingToExcel(
+                    reportRecords,
+                    mechanics,
+                    {
+                      monthFilter,
+                      baseFilter,
+                      companyFilter,
+                      periodLabel,
+                    },
+                    'CLIENTE'
+                  )
+                }
+                className="min-h-[44px] px-4 py-2 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 disabled:opacity-40 rounded-xl flex items-center gap-2 cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-4 h-4" />
+                <span>Excel Cliente (Limpo)</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -319,7 +535,7 @@ export function ReportsAndDashboardView({
             {formatMinutesToDecimalHours(totals.manHoursMin)}h
           </div>
           <div className="text-xs text-slate-500 font-mono tabular-nums mt-1">
-            Extra turno: {formatMinutesToHHMM(totals.overtimeMin)}
+            HE Geral: {formatMinutesToHHMM(totals.overtimeMin)}
           </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
@@ -410,6 +626,7 @@ export function ReportsAndDashboardView({
           <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 rounded-xl">
             {(
               [
+                { id: 'MENSAL_COBRANCA_UNIFICADO', label: 'Relatório Mensal de Cobrança' },
                 { id: 'MENSAL_MECANICO_DIARIO', label: 'Mensal por Mecânico (Dia a Dia)' },
                 { id: 'PRODUTIVIDADE_MECANICO', label: 'Consolidado por Mecânico' },
                 { id: 'FATURAMENTO_EMPRESA', label: 'Homem-Hora por Empresa' },
@@ -445,6 +662,8 @@ export function ReportsAndDashboardView({
                   monthFilter,
                   mechanicFilterKey,
                   mechanicLabel: selectedMechanicLabel,
+                  mechanicsCatalog: mechanics,
+                  baseFilter,
                 }
               )
             }
@@ -454,6 +673,481 @@ export function ReportsAndDashboardView({
             <span>Baixar PDF deste modelo</span>
           </button>
         </div>
+
+        {/* Model: Unified Monthly Billing Report */}
+        {activeModel === 'MENSAL_COBRANCA_UNIFICADO' && (
+          <div className="space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+              <div className="flex flex-wrap items-end gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                    Mês de Referência
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="month"
+                      value={monthFilter}
+                      onChange={(e) => setMonthFilter(e.target.value)}
+                      className="min-h-[40px] px-3 py-1.5 text-xs font-mono border border-slate-300 rounded-lg bg-white"
+                    />
+                    {monthFilter && (
+                      <button
+                        type="button"
+                        onClick={() => setMonthFilter('')}
+                        className="min-h-[40px] px-2.5 text-xs text-slate-600 hover:text-slate-900 bg-white border border-slate-200 rounded-lg cursor-pointer"
+                      >
+                        Todos
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-3 text-xs">
+                  <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg">
+                    <div className="text-[10px] text-slate-500">Atend.</div>
+                    <div className="font-mono font-bold tabular-nums text-slate-900">
+                      {unifiedReport.totals.count}
+                    </div>
+                  </div>
+                  <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg">
+                    <div className="text-[10px] text-slate-500">Faturáveis</div>
+                    <div className="font-mono font-bold tabular-nums text-emerald-700">
+                      {unifiedReport.totals.billableCount}
+                    </div>
+                  </div>
+                  <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg">
+                    <div className="text-[10px] text-slate-500">Duração</div>
+                    <div className="font-mono font-bold tabular-nums text-slate-900">
+                      {formatMinutesToHHMM(unifiedReport.totals.durationMinutes)}
+                    </div>
+                  </div>
+                  <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg">
+                    <div className="text-[10px] text-slate-500">HE Atraso</div>
+                    <div className="font-mono font-bold tabular-nums text-slate-700">
+                      {formatMinutesToHHMM(unifiedReport.totals.overtimeScheduleMinutes)}
+                    </div>
+                  </div>
+                  <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg">
+                    <div className="text-[10px] text-slate-500">HE Manut.</div>
+                    <div className="font-mono font-bold tabular-nums text-slate-700">
+                      {formatMinutesToHHMM(unifiedReport.totals.overtimeMaintenanceMinutes)}
+                    </div>
+                  </div>
+                  <div className="px-3 py-1.5 bg-white border border-slate-200 rounded-lg">
+                    <div className="text-[10px] text-slate-500">HE Geral</div>
+                    <div className="font-mono font-bold tabular-nums text-[#0F4C81]">
+                      {formatMinutesToHHMM(unifiedReport.totals.heGeralMinutes)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  disabled={unifiedReport.rows.length === 0}
+                  onClick={() =>
+                    exportUnifiedBillingToExcel(
+                      reportRecords,
+                      mechanics,
+                      {
+                        monthFilter,
+                        baseFilter,
+                        companyFilter,
+                        periodLabel,
+                      },
+                      'COMPLETO_PCP'
+                    )
+                  }
+                  className="min-h-[40px] px-3.5 py-1.5 text-xs font-semibold text-emerald-950 bg-emerald-100 hover:bg-emerald-200 disabled:opacity-40 rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Excel Completo (PCP)</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={unifiedReport.rows.length === 0}
+                  onClick={() =>
+                    exportUnifiedBillingToExcel(
+                      reportRecords,
+                      mechanics,
+                      {
+                        monthFilter,
+                        baseFilter,
+                        companyFilter,
+                        periodLabel,
+                      },
+                      'CLIENTE'
+                    )
+                  }
+                  className="min-h-[40px] px-3.5 py-1.5 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 rounded-lg flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Excel Cliente (Limpo)</span>
+                </button>
+              </div>
+            </div>
+
+            {inlineError && (
+              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
+                {inlineError}
+              </div>
+            )}
+
+            {unifiedReport.rows.length === 0 ? (
+              <p className="text-xs text-slate-500 py-8 text-center">
+                Nenhum atendimento encontrado para os filtros e mês selecionados.
+              </p>
+            ) : (
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-semibold text-slate-600">
+                      <th className="py-2.5 px-3 whitespace-nowrap">Data / Base / Cia</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Nº O&apos;S / Matrícula</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">ARR / DEP</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Atend. / Equipe</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap">Horário / Dur.</th>
+                      <th className="py-2.5 px-3 whitespace-nowrap text-right">HE Geral</th>
+                      <th className="py-2.5 px-3 min-w-[220px]">Adicionais / Resumo</th>
+                      {canValidate && (
+                        <>
+                          <th className="py-2.5 px-3 whitespace-nowrap">Cobrar?</th>
+                          <th className="py-2.5 px-3 whitespace-nowrap text-center">O&apos;S / Másc.</th>
+                          <th className="py-2.5 px-3 min-w-[150px]">OBS PCP</th>
+                          <th className="py-2.5 px-3 text-right whitespace-nowrap">Ações</th>
+                        </>
+                      )}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {unifiedReport.rows.map((row) => {
+                      const d = getRowDraft(row);
+                      const dirty = isRowDirty(row);
+                      const expanded = Boolean(expandedRows[row.handoverId]);
+                      const savingThis = savingRowId === row.handoverId;
+
+                      return (
+                        <React.Fragment key={row.handoverId}>
+                          <tr
+                            className={`align-top ${
+                              row.billable === 'NAO'
+                                ? 'bg-slate-50/70 opacity-75'
+                                : 'hover:bg-slate-50/60'
+                            }`}
+                          >
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <div className="font-mono font-semibold text-slate-900 tabular-nums">
+                                {row.dataFormatted}
+                              </div>
+                              <div className="text-[11px] text-slate-600 mt-0.5">
+                                <span className="font-mono font-semibold">{row.base}</span> ·{' '}
+                                {row.empresa}
+                              </div>
+                            </td>
+
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              <div className="font-mono font-bold text-slate-900">
+                                {row.matricula}
+                              </div>
+                              <div className="font-mono text-[11px] text-slate-600 mt-0.5">
+                                OS: {row.osNumbers}
+                              </div>
+                            </td>
+
+                            <td className="py-2.5 px-3 whitespace-nowrap">
+                              {canValidate ? (
+                                <div className="space-y-1 w-24">
+                                  <input
+                                    type="text"
+                                    value={d.arrInfo}
+                                    onChange={(e) =>
+                                      updateRowDraft(row, { arrInfo: e.target.value })
+                                    }
+                                    placeholder={row.arrInfo}
+                                    maxLength={FIELD_LIMITS.arrDepInfoMax}
+                                    aria-label={`ARR ${row.matricula}`}
+                                    className="w-full px-1.5 py-1 text-[11px] font-mono border border-slate-300 rounded bg-white"
+                                  />
+                                  <input
+                                    type="text"
+                                    value={d.depInfo}
+                                    onChange={(e) =>
+                                      updateRowDraft(row, { depInfo: e.target.value })
+                                    }
+                                    placeholder={row.depInfo}
+                                    maxLength={FIELD_LIMITS.arrDepInfoMax}
+                                    aria-label={`DEP ${row.matricula}`}
+                                    className="w-full px-1.5 py-1 text-[11px] font-mono border border-slate-300 rounded bg-white"
+                                  />
+                                </div>
+                              ) : (
+                                <div className="font-mono text-[11px] text-slate-700">
+                                  <div>ARR: {row.arrInfo}</div>
+                                  <div>DEP: {row.depInfo}</div>
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-2.5 px-3">
+                              <div className="font-semibold text-slate-900">{row.tipoCheck}</div>
+                              <div className="text-[11px] text-slate-600 mt-0.5">
+                                {row.mechanics.filter((m) => m !== 'N/A').join(', ')} (
+                                <span className="font-mono tabular-nums">{row.quantMec}</span>)
+                              </div>
+                            </td>
+
+                            <td className="py-2.5 px-3 font-mono tabular-nums whitespace-nowrap">
+                              <div className="text-slate-900">
+                                {row.inicio}–{row.termino}
+                              </div>
+                              <div className="text-[11px] text-slate-500 mt-0.5">
+                                Dur: {formatMinutesToHHMM(row.durationMinutes)}
+                              </div>
+                            </td>
+
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                              <div className="font-bold text-[#0F4C81]">
+                                {formatMinutesToHHMM(row.heGeralMinutes)}
+                              </div>
+                              {(row.overtimeScheduleMinutes > 0 ||
+                                row.overtimeMaintenanceMinutes > 0) && (
+                                <div className="text-[10px] text-slate-500 mt-0.5">
+                                  A:{formatMinutesToHHMM(row.overtimeScheduleMinutes)} M:
+                                  {formatMinutesToHHMM(row.overtimeMaintenanceMinutes)}
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-2.5 px-3 max-w-xs">
+                              {row.additionalServices !== 'N/A' && (
+                                <div className="text-[11px] font-semibold text-slate-800 mb-0.5">
+                                  Adic: {row.additionalServices}
+                                </div>
+                              )}
+                              <div className="text-[11px] text-slate-600 line-clamp-2">
+                                {row.resumo}
+                              </div>
+                            </td>
+
+                            {canValidate && (
+                              <>
+                                <td className="py-2.5 px-3 whitespace-nowrap">
+                                  <select
+                                    value={d.billable}
+                                    onChange={(e) =>
+                                      updateRowDraft(row, {
+                                        billable: e.target.value as BillableStatus,
+                                      })
+                                    }
+                                    aria-label={`Cobrar ${row.matricula}`}
+                                    className="px-2 py-1 text-[11px] font-semibold border border-slate-300 rounded bg-white"
+                                  >
+                                    <option value="SIM">SIM</option>
+                                    <option value="NAO">NÃO</option>
+                                    <option value="N/A">N/A</option>
+                                  </select>
+                                </td>
+
+                                <td className="py-2.5 px-3 whitespace-nowrap">
+                                  <div className="flex flex-col gap-1 items-start">
+                                    <label className="flex items-center gap-1 text-[11px] text-slate-700 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={d.osReceived}
+                                        onChange={(e) =>
+                                          updateRowDraft(row, { osReceived: e.target.checked })
+                                        }
+                                        className="w-3.5 h-3.5 accent-[#0F4C81]"
+                                      />
+                                      <span>O&apos;S</span>
+                                    </label>
+                                    <label className="flex items-center gap-1 text-[11px] text-slate-700 cursor-pointer">
+                                      <input
+                                        type="checkbox"
+                                        checked={d.maskReceived}
+                                        onChange={(e) =>
+                                          updateRowDraft(row, { maskReceived: e.target.checked })
+                                        }
+                                        className="w-3.5 h-3.5 accent-[#0F4C81]"
+                                      />
+                                      <span>Másc.</span>
+                                    </label>
+                                  </div>
+                                </td>
+
+                                <td className="py-2.5 px-3">
+                                  <input
+                                    type="text"
+                                    value={d.pcpObs}
+                                    onChange={(e) =>
+                                      updateRowDraft(row, { pcpObs: e.target.value })
+                                    }
+                                    maxLength={FIELD_LIMITS.pcpObsMax}
+                                    placeholder="OBS PCP..."
+                                    aria-label={`OBS PCP ${row.matricula}`}
+                                    className="w-full min-w-[130px] px-2 py-1 text-[11px] border border-slate-300 rounded bg-white"
+                                  />
+                                </td>
+
+                                <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                  <div className="flex items-center justify-end gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedRows((prev) => ({
+                                          ...prev,
+                                          [row.handoverId]: !prev[row.handoverId],
+                                        }))
+                                      }
+                                      title="Editar resumo, adicionais e quebras de HE"
+                                      className="min-h-[32px] px-2 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded flex items-center gap-1 cursor-pointer"
+                                    >
+                                      {expanded ? (
+                                        <ChevronUp className="w-3.5 h-3.5" />
+                                      ) : (
+                                        <ChevronDown className="w-3.5 h-3.5" />
+                                      )}
+                                      <span>Detalhes</span>
+                                    </button>
+                                    {dirty && (
+                                      <button
+                                        type="button"
+                                        disabled={savingThis}
+                                        onClick={() => handleSaveRow(row)}
+                                        className="min-h-[32px] px-2.5 py-1 text-[11px] font-semibold text-white bg-[#0F4C81] hover:bg-[#0c3c66] disabled:opacity-50 rounded flex items-center gap-1 cursor-pointer"
+                                      >
+                                        <Save className="w-3 h-3" />
+                                        <span>{savingThis ? '...' : 'Salvar'}</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </td>
+                              </>
+                            )}
+                          </tr>
+
+                          {canValidate && expanded && (
+                            <tr className="bg-slate-50/90">
+                              <td colSpan={11} className="p-3 border-t border-slate-200">
+                                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                      HE Atraso / GT (hh:mm)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={d.scheduleText}
+                                      onChange={(e) =>
+                                        updateRowDraft(row, { scheduleText: e.target.value })
+                                      }
+                                      placeholder="00:00"
+                                      className="w-full min-h-[36px] px-2.5 py-1 text-xs font-mono border border-slate-300 rounded-md bg-white"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                      HE Manutenção (hh:mm)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={d.maintenanceText}
+                                      onChange={(e) =>
+                                        updateRowDraft(row, { maintenanceText: e.target.value })
+                                      }
+                                      placeholder="00:00"
+                                      className="w-full min-h-[36px] px-2.5 py-1 text-xs font-mono border border-slate-300 rounded-md bg-white"
+                                    />
+                                  </div>
+                                  <div className="md:col-span-2">
+                                    <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                      Serviços Adicionais (N2, Lift, DDT, Pino/Fone)
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={d.additionalServices}
+                                      onChange={(e) =>
+                                        updateRowDraft(row, { additionalServices: e.target.value })
+                                      }
+                                      maxLength={FIELD_LIMITS.additionalServicesMax}
+                                      placeholder="Ex: 1x Garrafa de Nitrogênio..."
+                                      className="w-full min-h-[36px] px-2.5 py-1 text-xs border border-slate-300 rounded-md bg-white"
+                                    />
+                                  </div>
+                                  <div className="md:col-span-4 flex flex-col sm:flex-row sm:items-end gap-2">
+                                    <div className="flex-1">
+                                      <label className="block text-[11px] font-medium text-slate-600 mb-1">
+                                        RESUMO p/ Relatório (deixe vazio para usar resumo consolidado automático)
+                                      </label>
+                                      <textarea
+                                        rows={2}
+                                        value={d.reportSummaryOverride}
+                                        onChange={(e) =>
+                                          updateRowDraft(row, {
+                                            reportSummaryOverride: e.target.value,
+                                          })
+                                        }
+                                        maxLength={FIELD_LIMITS.reportSummaryMax}
+                                        placeholder={row.resumo}
+                                        className="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-md bg-white"
+                                      />
+                                    </div>
+                                    <button
+                                      type="button"
+                                      disabled={!dirty || savingThis}
+                                      onClick={() => handleSaveRow(row)}
+                                      className="min-h-[38px] px-4 py-1.5 text-xs font-semibold text-white bg-[#0F4C81] hover:bg-[#0c3c66] disabled:opacity-40 rounded-lg flex items-center gap-1.5 cursor-pointer shrink-0"
+                                    >
+                                      <Save className="w-3.5 h-3.5" />
+                                      <span>{savingThis ? 'Salvando...' : 'Salvar Alterações'}</span>
+                                    </button>
+                                  </div>
+                                </div>
+
+                                {unifiedReport.mechanicColumns.some(
+                                  (m) => (row.perMechanicMinutes[m.key] || 0) > 0
+                                ) && (
+                                  <div className="mt-2.5 pt-2 border-t border-slate-200 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-700">
+                                    <strong className="text-slate-900">HE por Mecânico:</strong>
+                                    {unifiedReport.mechanicColumns.map((m) => {
+                                      const mins = row.perMechanicMinutes[m.key] || 0;
+                                      if (!mins) return null;
+                                      return (
+                                        <span key={m.key} className="font-mono">
+                                          {m.name}: {formatMinutesToHHMM(mins)}
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                  <tfoot>
+                    <tr className="border-t-2 border-slate-300 bg-slate-50 text-xs font-bold text-slate-900">
+                      <td className="py-3 px-3">TOTAIS</td>
+                      <td className="py-3 px-3" colSpan={3}>
+                        {unifiedReport.totals.count} atendimento(s) ·{' '}
+                        {unifiedReport.totals.billableCount} faturável(is)
+                      </td>
+                      <td className="py-3 px-3 font-mono tabular-nums">
+                        {formatMinutesToHHMM(unifiedReport.totals.durationMinutes)}
+                      </td>
+                      <td className="py-3 px-3 text-right font-mono tabular-nums text-[#0F4C81]">
+                        {formatMinutesToHHMM(unifiedReport.totals.heGeralMinutes)}
+                      </td>
+                      <td className="py-3 px-3" colSpan={canValidate ? 5 : 1} />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Model: Mensal por Mecânico (Dia a Dia / Passagem a Passagem) */}
         {activeModel === 'MENSAL_MECANICO_DIARIO' && (

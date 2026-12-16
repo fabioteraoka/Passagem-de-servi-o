@@ -17,13 +17,19 @@ export const DEFAULT_BASE_ITEMS: Omit<BaseItem, 'createdByUid' | 'createdAt' | '
 
 export const DEFAULT_CHECK_TYPES = [
   'Transit Check',
+  'T1',
   'Daily Check',
   'Weekly Check',
   'A-Check',
+  'Pino e Fone',
+  'DDT (Dedetização)',
+  'Limpeza Carpete / Interna',
+  'Lift c/ Operador',
   'Non-Routine / Defect',
   'Troubleshooting',
   'Despreservação / Preservação',
   'AOG Support',
+  'Outros',
 ];
 
 export const DEFAULT_COMPANIES: Omit<CompanyItem, 'createdByUid' | 'createdAt' | 'updatedAt'>[] = [

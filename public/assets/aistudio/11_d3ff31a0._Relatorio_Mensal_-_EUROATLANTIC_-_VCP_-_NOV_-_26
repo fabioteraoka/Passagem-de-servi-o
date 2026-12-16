@@ -1,0 +1,282 @@
+,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+,,,,"RELATÓRIO PARA COBRANÇA - VCP ""EUROATLANTIC""",,,,,,,,,,,,,,,TOTAL DE ITENS,PCP,,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,,
+,,,,NOVEMBRO / 2026,,,,,,,,,,,,,,,16:00,,,,,,,,,,,,,,
+,DATA,Nº O'S,AERONAVE,ARR TIME,DEP TIME,CHECK:,MECANICO 1,MECANICO 2,MECANICO 3,MECANICO 4,MECANICO 5,MECANICO 6,MECANICO 7,HE GERAL,Quant Mec,Cobrar atendimento,INICIO,TÉRMINO ,RESUMO ,O´S RECEBIDA: ,MASCARA DO ATENDIMENTO: ,OBS:,JORGE M,THIAGO,LUCAS,DIEGO,VERLAN,FABIO,KESLEY,FELIPE,PETRELLA,GARCEZ,NESTOR 
+,11/1/2026,7589/26,CS-TSW,PNT,PNT,T1,LUCAS,PETRELLA,FABIO,N/A,N/A,N/A,N/A,0:00,3,SIM,8:00,14:00,"HILs ABERTAS : N/A
+HILs FECHADAS : 61,95,122,75,76,78",TRUE,TRUE,,,,,,,,,,,,
+,11/2/2026,7650/26,CS-TSW,16:15,21:42,T1,KESLEY,FABIO,N/A,N/A,N/A,N/A,N/A,2:00,2,SIM,15:00,21:45,"TEC1: KESLEY  HE 01 15:00 as 21:45
+
+TEC2: FABIO. HE 
+
+OLEO :  ENG1  05 ENG2 05
+
+",TRUE,TRUE,,,,,,,,1:00,,,,
+,11/3/2026,7687/26,CS-TSW,21:20,PNT,T1,LUCAS,PETRELLA,N/A,N/A,N/A,N/A,N/A,0:00,2,SIM,21:20,PNT,"OBS: FREIOS RODAS: #4,7,11 com: 3mm,4mm, 6mm.  MCC EURO CIENTE.
+
+Efetuado ajuste na mesa de refeição do assento 34C.  (C96738A.)",TRUE,TRUE,,,,,,,,,,,,
+,11/4/2026,7762/26,CS-TSW,N/A,N/A,N/A,N/A,N/A,N/A,N/A,N/A,N/A,N/A,0:00,N/A,N/A,N/A,N/A,LIMPEZA INTERNA,TRUE,FALSE,,,,,,,,,,,,
+,11/4/2026,7688/26,CS-TSW,PNT,PNT,T1,JORGE,GARCEZ,N/A,N/A,N/A,N/A,N/A,0:00,2,SIM,8:00,13:00,OBS: Aeronave efetuando limpeza interna ,TRUE,TRUE,,,,,,,,,,,,
+,11/5/2026,7689/26,CS-TSW,PNT,18:46,T1,LUCAS,JORGE,FABIO,KESLEY,DIEGO,N/A,N/A,17:00,5,SIM,7:00,15:00,"CHECK........ T1 INSPECTION / REPLACEMENT OIL AND FILTER BCKP GEN ENG RH AND ENG LH / INSTALAÇÃO DE LACRES NOS LIFE VEST CLASSE ECONÔMICA FILEIRA 14 À 31 (135 EA)
+
+Observação: Ficou pendente instalar lacre nos life vest da fileira 32 até 44 da econômica.",TRUE,TRUE,,6:00,,3:00,,,8:00,,,,,
+,11/6/2026,7690/26,CS-TSW,15:56,21:20,T1,KESLEY,FABIO,N/A,N/A,N/A,N/A,N/A,2:00,2,SIM,15:10,21:50,"OBS: RECEBIDO MATERIAL E ALOCADO NA VIATURA COM IRM.
+
+HILs ABERTAS :NILL
+HILs FECHADAS : NILL",TRUE,TRUE,,,,,,,1:00,1:00,,,,
+,11/7/2026,7775/26,CS-TSW,21:32,PNT,T1,FABIO,DIEGO,N/A,N/A,N/A,N/A,N/A,0:00,2,SIM,21:32,PNT,"OLEO :  ENG1: 5QT       ENG2: 5QT
+ 
+HIL aberta: C163/26
+
+Obs: Pinos NLG e MLG instalados. Aeronave rebocada da B09 - M03",TRUE,TRUE,,,,,,,,,,,,
+,11/8/2026,7776/26,CS-TSW,PNT,18:40,T1,PETRELLA,LUCAS,JORGE ,FABIO,N/A,N/A,N/A,18:00,4,SIM,PNT,18:40,"CHECK........ IM PROTOCOL + TROCA DO SELO DA PORTA DE ACESSO AO E/E + INSTALAÇÃO DE LACRES NOS LIFE VEST CLASSE ECONÔMICA + PESQUISA VAZAMENTO HIDRÁULICO NA BAÍA DO TREM DE POUSO, RETORQUEADO LINHA HIDRÁULICA DA SLAT PRIORITY VALVE E SANADO VAZAMENTO.
+
+Observação: NÃO SUBSTITUIDO ATUADOR DA CAPOTA LH DO T/R ENG #1 DEVIDO FALTA DE GSE",TRUE,TRUE,,5:00,,3:00,,,5:00,,,5:00,,
+,11/9/2026,7944/26,CS-TSW,21:50,PNT,T1,KESLEY,FABIO,N/A,N/A,N/A,N/A,N/A,1:00,2,SIM,16:35,21:41,"OBS: IDENTIFICADO SELO/ ACABAMENTO PRA FORA DA PORTA 1RH DURANTE INSPEÇÃO, AJUSTADO ACABAMENTO DA ESCORREGADEIRA. CONFORME MZ097660A",TRUE,TRUE,,,,,,,,1:00,,,,
+,11/10/2026,7945/26,CS-TSW,20:20,PNT,T1,FABIO,PETRELLA,N/A,N/A,N/A,N/A,N/A,0:00,2,SIM,20:20,SOLO,"REPORT: CTR "" FWD GALLEY WASTE FLAP LEFT BROKEN"" / CTR "" SEAT 23B HEADPHONE ENTRANCE INOP""
+ACTION: PENDING NEXT SHIFT
+TOOLS....: NONE
+
+OBS: NOTADO NA CHEGADA DA AERONAVE GRANDE QUANTIDADE DE ÁGUA SAINDO PELOS DRENOS DO PORÃO DIANTEIRO E CONSTATADO QUE SE TRATA DE VAZAMENTO DE ÁGUA POTÁVEL DEVIDO NÍVEL DO TANK BAIXANDO. NECESSÁRIO PESQUISAR.",TRUE,TRUE,,,,,,,,,,,,
+,11/11/2026,7947/26,CS-TSW,21:14,PNT,T1,FABIO,JORGE,DIEGO,LUCAS,GARCEZ,N/A,N/A,36:00:00,5,SIM,7:00,21.00,"CHECK........ T1 INSPECTION+WO 38146+ WO 00438/2026 TROCA DO ATUADOR T/R COWL OPENING LH DO MOTOR #1+ SERVICE DE PDOS LH+ FECHAMENTO DA HIL 158/26 VAZAMENTO HIDRÁULICO PELA AUTOSLAT PRIORYTI VALVE, RETORQUEADO LINHA HIDRÁULICA E SANADO VAZAMENTO.
+
+REPORT: CTR "" FWD GALLEY WASTE FLAP LEFT BROKEN"" ITEM OK NO DAMAGE/ CTR "" SEAT 23B HEADPHONE ENTRANCE INOP, ITEM JA LIBERADO ANTERIORMENTE""
+TOOLS....: NONE
+
+OBS: DEVIDO BLEED DO SISTEMA DE PDOS DO MOTOR #1 SE FAZ NECESSÁRIO LIMPEZA NA ÁREA DO FAN COWL.
+
+TEC1: FABIO  07:00 AS 21:00 HE 14h
+
+TEC2: JORGE 07:00 AS 13:00 HE 6h
+
+TEC3: DIEGO 10:00 AS 17:40 HE 8h
+
+TEC4: LUCAS 12:00 AS 20:00. HE 8h
+
+TEC5: GARCEZ  07:00 AS 21:00 ",TRUE,TRUE,,6:00,,8:00,8:00,,14:00,,,,14:00,
+,11/12/2026,8050/26,CS-TSW,PNT,20:30,T1,FABIO,JORGE,DIEGO,PETRELLA,LUCAS,N/A,N/A,16:00:00,5,SIM,7:00,12:00,"CHECK........T1+ WO 00459 (preparação para substituir porém material divergente) NÃO EXECUTADO+ EFETUADO FRENO NO QUICK DISCONNECT DO ATUADOR FAN COWL LH ENG #1+LIMPEZA DA ÁREA DO FAN COWL +ORGANIZADO FAK+LIMPEZA PROFUNDA EXECUTADA (AGUARDANDO FINALIZAR PARA DESLIGAR E FECHAR (ACFT)
+REPORT: NONE
+ACTION: NONE 
+TOOLS....: NONE
+OBS: ACFT COM PINOS INSTALADOS NOS TRENS DE POUSO
+TEC1: FABIO  08:00 as 14:00 HE 6h
+TEC2: JORGE   07:00 as 12:00 HE 5h
+TEC3: DIEGO 07:00 as 12:00 HE 5h",TRUE,TRUE,,5:00,,,5:00,,6:00,,,,,
+,11/12/2026,8080/26,CS-TSW,PNT,PNT,N/A,N/A,N/A,N/A,N/A,N/A,N/A,N/A,23:00:00,N/A,N/A,N/A,N/A,INTERNA ,TRUE,FALSE,,,,,,,,,,,,
+,11/13/2026,8089/26,CS-TSW,17:45,21:32,T1,VERLAN ,DIEGO,N/A,N/A,N/A,N/A,N/A,0:00:00,2,SIM,17:45,21:32,CHECK........: T1 Inspection check,FALSE,FALSE,,,,,,,,,,,,
+,11/14/2026,8090/26,CS-TSW,19:34,PNT,T1,KESLEY,DIEGO,N/A,N/A,N/A,N/A,N/A,0:00:00,2,SIM,19:34,PNT,"Atendimento
+OLEO :  ENG1: 4QT       ENG2: 6QT 
+HIL aberta: C170/26 - C171/26 - 172/26
+Obs:
+Reboque B09 - M03
+Pinos NLG e MLG instalados",TRUE,TRUE,,,,,,,,,,,,
+,11/15/2026,8181/26,CS-TSW,PNT,PNT,N/A,N/A,N/A,N/A,N/A,N/A,N/A,N/A,0:00:00,N/A,N/A,8:00,15:46,LOCAÇÃO LIFT COM OPERADOR,TRUE,FALSE,,,,,,,,,,,,
+,11/15/2026,8091/26,CS-TSW,PNT,18:50,T1,PETRELLA,LUCAS,JORGE ,KESLEY,N/A,N/A,N/A,0:00,4,SIM,N/A,N/A,Obs: WO 38141 não executada devido falta de tempo e mão de obra,TRUE,TRUE,,7:00,,8:00,,,,,,8:00,,
+,11/16/2026,8244/26,CS-TSW,16:31,21:18,T1,PETRELLA,DIEGO,N/A,N/A,N/A,N/A,N/A,0:00:00,2,SIM,N/A,N/A,OLEO :  ENG1: 7QT       ENG2: 6QT,TRUE,TRUE,,,,,,,,,,,,
+,11/17/2026,8245/26,CS-TSW,19:00,PNT,T1,LUCAS,DIEGO,N/A,N/A,N/A,N/A,N/A,0:00,2,SIM,19:00,PNT,"Atendimento
+OLEO :  ENG1: 4QT       ENG2: 6QT
+
+Hil Encerrada: 192/26 
+OLEO :  ENG1: 4QT       ENG2: 6QT",TRUE,TRUE,,,,,,,,,,,,
+8/9/2026,11/19/2026,8403/26,CS-TSW,16:00,18:41,TRANSIT,LUCAS,DIEGO,PETRELLA,KESLEY,N/A,N/A,N/A,17:00:00,4,SIM,6:00,18:00,"EC: 1 LUCAS : 11:00 as 16:00  HE 05
+TEC: 2 DIEGO: 06:00 as 18:00 HE 12
+TEC: 3 PETRELLA ATENDIMENTO  HE0 
+TEC: 4 KESLEY ATENDIMENTO HE 0
+OLEO :  ENG1  0 ENG2 0
+OBS:REMOVIDO WO 38404, DEVIDO MATERIAL UNSERVICEABLE, E WO 38141 FALTA DE MATERIAL 
+HILs ABERTAS : NILL
+HILs FECHADAS :180/26 ,181/26,192/26",TRUE,TRUE,,,,5:00:00 AM,12:00:00 PM,,,,,,,
+,11/20/2026,8303,CS-TSW,16:00,21:25,T1,VERLAN,PETRELLA,N/A,N/A,N/A,N/A,N/A,2:00:00,2,SIM,15:30,22:00,"TEC1: VERLAN  15:30 as 22:00 1 he
+TEC2: PETRELLA  15:30 as 22:00 1 he
+HILs ABERTAS : 196/26
+HILs FECHADAS :
+
+EFETUADO TROCA RODA #1 NLG
+FORNO #2 INOP.",TRUE,TRUE,,,,,,1:00:00 AM,,,,1:00:00 AM,,
+,11/21/2026,8304/26,CS-TSW,19:00,PNT,T1,KESLEY,FABIO,N/A,N/A,N/A,N/A,N/A,0:00:00,2,SIM,19:00,PNT,"CHECK........T1+ PROGAMADAS
+REPORT: R HF INOP
+ACTION: OPT TEST, SYSTEM OK
+INSTALADO PINOS NOS TRENS DE POUSO",TRUE,TRUE,,,,,,,,,,,,
+,11/22/2026,8495/26,CS-TSW,SOLO,SOLO,T1,FABIO,JORGE,KESLEY,LUCAS,N/A,N/A,N/A,10:00:00,4,SIM,7:00,12:00,"T1 INSPECTION CHECK + IM PROTOCOL + IDG FILTER BYPASS LH/RH + HYD RESERVOIR PN AND SN IDENT + INSPECTIONS TO CLASS DIVIDER STRUCTURE
+INSTALADO PINOS NOS TRENS DE POUSO + NECESSÁRIO QTU/QTA",TRUE,TRUE,,5:00:00 AM,,,,,5:00:00 AM,,,,,
+,11/23/2026,8539/26,CS-TSW,16:10,21:30,T1,FABIO,LUCAS,N/A,N/A,N/A,N/A,N/A,2:00,2,SIM,15:00,21:45,"
+TEC 1: FABIO 15:00 as 21:45 HE 1:00 
+TEC 2: LUCAS 15:00 as 21:45 HE 1:00",TRUE,TRUE,,,,1:00:00 AM,,,1:00:00 AM,,,,,
+,11/24/2026,8542/26,CS-TSW,19:05,PNT,T1,FABIO,LUCAS,N/A,N/A,N/A,N/A,N/A,10:00,2,SIM,18:00,4:40,"CHECK........ T1 INSPECTION CHECK + PESQUISA DE PANE HF LH E RH(ACFT AOG)
+
+
+HF RH INOP
+ACTION: FOUND RTP-R FAIL, SWPP WITH RTP-C AND RELEASED RTP-C MEL
+TOOLS....: NONE
+TEC 1: FABIO (ATENDIMENTO+HE)18:00 as 04:40 HE 5:00 
+
+TEC 2: LUCAS (ATENDIMENTO+HE)18:00 as 4:40 HE 5:00",TRUE,TRUE,,,,5:00:00 AM,,,5:00:00 AM,,,,,
+,11/25/2026,8543/26,CS-TSW,PNT,PNT,T1,JORGE,KESLEY ,FÁBIO,N/A,N/A,N/A,N/A,20:00,3,SIM,6:00,14:35,"CHECK........T1 + TAREFAS 
+JORGE: 07:00 as 12:00 HE 05
+TEC: KESLEY  06:00 as 14:35 HE 09
+TEC: FABIO HE  08:30 as 14:00 HE 06
+OBS: Foi identificado divergências nas HILs P/ Correção:
+193/26 (FS846 ST37L - 38L 01 FUSELAGE DAMAGE)
+194/26 (FS772 ST 37L -38L FASTNER DAMAGED)
+196/26 (FS1727 ST44L-ST45L ,01 FUSELAGE DAMAGE) 
+198/26 HIL198/26 (04 HEAT DAMAGE FOUND ECS LH PANEL 195EL)
+FOMOS ORIENTADOS A NÃO ATUAR EM CORREÇÃO PELO MCC GUILHERME E ENGENHARIA EURO
+NAO FOI POSSÍVEL IDENTIFICAR O PN DA HIL 194/26, FOI SOLICITADO APOIO A ENGENHARIA DE MATERIAIS DA EURO.
+HILs ABERTAS : C175/26
+HILs FECHADAS : NILL",TRUE,TRUE,,5:00:00 AM,,,,,6:00:00 AM,9:00:00 AM,,,,
+,11/26/2026,8544/26,CS-TSW,PNT,PNT,T1,KESLEY,PETRELLA,DIEGO,N/A,N/A,N/A,N/A,8:00,3,SIM,7:00,13:00,"HILs ABERTAS : 205/26 e 206/26
+HILs FECHADAS : NILL
+OBS:
+ -IDENTIFICADO 06 HEAT DAMAGE NA FUSELAGEM REGISTRADO O DANO E LIBERADO ACORDO SRM / HIL, SOB ORIENTAÇÃO ENGENHARIA EURO.
+-UTILIZADO NITROGÊNIO PARA SVC DE 04 RODAS
+-EFETUADO LIBERACAO MEL DO ITEM BLEED PRESS SNSR L.
+-ABERTO AERONAVE PARA LIMPEZA IMPACTO .
+HILs ABERTAS : 205/26 e 206/26
+HILs FECHADAS : NILL",TRUE,TRUE,,,,,2:00:00 AM,,,6:00:00 AM,,,,
+,11/26/2026,8680/26,CS-TSW,,,OUTROS,KESLEY,,,N/A,N/A,N/A,N/A,,,,9:22,15:08,INTERNA ,TRUE,FALSE,,,,,,,,,,,,
+,11/27/2026,8545/26,CS-TSW,16:05,21:30,T1,FABIO,PETRELLA ,N/A,N/A,N/A,N/A,N/A,0:00,2,SIM,15:00,21:40,"CHECK........ T1 INSPECTION CHECK + TROCA DA RODA DE NARIZ #2
+REPORT: CTR""AVISO DE NÃO FUMAR E ATAR CINTO DA PORTA 1L E GALLEY DIANTEIRA INOP""
+ACTION: FEITO CHECK OPERACIONAL ITEM OK",TRUE,TRUE,,,,,,,,,,,,
+,11/28/2026,8546/26,CS-TSW,20:01,PNT,T1,KESLEY,FABIO,N/A,N/A,N/A,N/A,N/A,0:00,2,SIM,20:01,PNT,"OBS:
+ -RECEBIDO REPORTE DE HF RH FAIL, POREM EM TESTE DE SOLO OPERA NORMALMENTE, SEM STAUS E HISTÓRICO.
+ -PINADO TODOS OS TRENS.
+ -REBOCADO AERONAVE DA A06 PARA M01.",TRUE,TRUE,,,,,,,,,,,,
+8/11/2026,11/29/2026,8547/26,CS-TSW,PNT,18:40,T1,KESLEY,FABIO,N/A,N/A,N/A,N/A,N/A,0:00,2,SIM,PNT,18:40,"CHECK........T1 + PROGAMADAS
+REPORT: APU FUEL VALVE
+ACTION: RESET/TEST",TRUE,TRUE,,,,,,,,,,,,
+,11/30/2026,8549/26,CS-TSW,AD8750,AD8750,T1,LUCAS,FABIO,N/A,N/A,N/A,N/A,N/A,0:00,2,SIM,16:10,19:00,REPORT: SIDEWALL LIGHTS 27RH/11RH,TRUE,TRUE,,,,,,,,,,,,
+,11/18/2026,8348/26,CS-TSW,0:00,0:00,LIFT C/OPERADOR,LUCAS,N/A,N/A,N/A,N/A,N/A,N/A,0:00,,,18:00,22:00,,TRUE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+8/19/2026,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+8/29/2026,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,0:00,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,0:00,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,0:00,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,0:00,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,0:00,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,0:00,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,0:00,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,0:00,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,0:00,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,0:00,,,,,,,,,,,
+,,,,,,,,,,,,,,,,,,,,FALSE,FALSE,,,,,,,,,,,,

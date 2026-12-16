@@ -8,6 +8,8 @@ export type ApprovalStatus = 'PENDENTE' | 'APROVADO' | 'REJEITADO';
 
 export type AuditAction = 'CRIADO' | 'EDITADO' | 'APROVADO' | 'REJEITADO';
 
+export type BillableStatus = 'SIM' | 'NAO' | 'N/A';
+
 export interface UserProfile {
   uid: string;
   displayName: string;
@@ -110,6 +112,17 @@ export interface HandoverRecord {
   nextResponsibleCodImp: string;
   teamNames: string[];
   teamCodes: string[];
+  teamOvertimeMinutes?: number[];
+  overtimeScheduleMinutes?: number;
+  overtimeMaintenanceMinutes?: number;
+  additionalServices?: string;
+  arrInfo?: string;
+  depInfo?: string;
+  billable?: BillableStatus;
+  osReceived?: boolean;
+  maskReceived?: boolean;
+  pcpObs?: string;
+  reportSummaryOverride?: string;
   durationMinutes: number;
   overtimeMinutes: number;
   totalManHoursMinutes: number;
@@ -191,6 +204,10 @@ export const FIELD_LIMITS = {
   whereStoppedMax: 500,
   personNameMax: 100,
   codImpMax: 10,
+  additionalServicesMax: 300,
+  arrDepInfoMax: 30,
+  pcpObsMax: 500,
+  reportSummaryMax: 1500,
   generatedTextMax: 6000,
   approvalNoteMax: 500,
   auditSummaryMax: 600,

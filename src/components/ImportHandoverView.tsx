@@ -62,6 +62,7 @@ export function ImportHandoverView({
 
     const finalNames: string[] = [];
     const finalCodes: string[] = [];
+    const finalOvertimeMinutes: number[] = [];
     const seenNames = new Set<string>();
 
     parsedResult.mechanicMatches.forEach((m) => {
@@ -70,8 +71,21 @@ export function ImportHandoverView({
         seenNames.add(chosen.name);
         finalNames.push(chosen.name);
         finalCodes.push(chosen.codImp);
+        finalOvertimeMinutes.push(
+          m.overtimeHHMM
+            ? m.overtimeHHMM
+                .split(':')
+                .reduce((acc, part, idx) => acc + (idx === 0 ? Number(part) * 60 : Number(part)), 0)
+            : 0
+        );
       }
     });
+
+    const totalOt = finalOvertimeMinutes.reduce((acc, v) => acc + v, 0);
+    const totalOtClamped = Math.min(5999, totalOt);
+    const totalOtHHMM = `${String(Math.floor(totalOtClamped / 60)).padStart(2, '0')}:${String(
+      totalOtClamped % 60
+    ).padStart(2, '0')}`;
 
     const patch: Partial<HandoverDraft> = {
       ...parsedResult.draftPatch,
@@ -79,6 +93,8 @@ export function ImportHandoverView({
         ? {
             teamNames: finalNames,
             teamCodes: finalCodes,
+            teamOvertimeMinutes: finalOvertimeMinutes,
+            ...(totalOt > 0 ? { horaExtra: totalOtHHMM } : {}),
           }
         : {}),
     };

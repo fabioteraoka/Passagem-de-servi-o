@@ -1,14 +1,20 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, CheckCircle2, Copy, Edit3, X, XCircle } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, Copy, Edit3, Save, X, XCircle } from 'lucide-react';
 import { CHECK_TASKS, SERVICE_STAGE_LABELS } from '../data/catalogDefaults';
-import { AuditLog, HandoverRecord, UserProfile } from '../types/handover';
+import { AuditLog, BillableStatus, FIELD_LIMITS, HandoverRecord, UserProfile } from '../types/handover';
 import {
   analyzeHandoverIssues,
+  extractOsNumbersFromHandover,
   formatMinutesToDecimalHours,
   formatMinutesToHHMM,
+  getTotalOvertimeMinutesFromRecord,
   summarizeAuditIssues,
 } from '../utils/handoverLogic';
-import { decideHandoverApproval, fetchAuditLogsForHandover } from '../services/firestoreService';
+import {
+  decideHandoverApproval,
+  fetchAuditLogsForHandover,
+  updateHandoverReportControls,
+} from '../services/firestoreService';
 
 interface HandoverDetailModalProps {
   record: HandoverRecord;
@@ -31,13 +37,25 @@ export function HandoverDetailModal({
   const [loadingLogs, setLoadingLogs] = useState(true);
   const [approvalNote, setApprovalNote] = useState(record.approvalNote || '');
   const [submitting, setSubmitting] = useState(false);
+  const [savingPcp, setSavingPcp] = useState(false);
+  const [pcpSavedNotice, setPcpSavedNotice] = useState(false);
   const [decisionError, setDecisionError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+
+  const [arrInfo, setArrInfo] = useState(record.arrInfo || '');
+  const [depInfo, setDepInfo] = useState(record.depInfo || '');
+  const [billable, setBillable] = useState<BillableStatus>(record.billable || 'SIM');
+  const [osReceived, setOsReceived] = useState(Boolean(record.osReceived));
+  const [maskReceived, setMaskReceived] = useState(Boolean(record.maskReceived));
+  const [pcpObs, setPcpObs] = useState(record.pcpObs || '');
 
   const canApprove = currentUser.role === 'aprovador' || currentUser.role === 'admin';
   const canEdit =
     currentUser.role === 'admin' ||
     (record.createdByUid === currentUser.uid && record.approvalStatus !== 'APROVADO');
+
+  const osNumbers = useMemo(() => extractOsNumbersFromHandover(record), [record]);
+  const totalOvertimeMin = useMemo(() => getTotalOvertimeMinutesFromRecord(record), [record]);
 
   const liveIssues = useMemo(
     () => analyzeHandoverIssues({ ...record, id: record.id }, allHandovers),
@@ -72,10 +90,61 @@ export function HandoverDetailModal({
     }
   };
 
+  const hasPcpChanges =
+    arrInfo !== (record.arrInfo || '') ||
+    depInfo !== (record.depInfo || '') ||
+    billable !== (record.billable || 'SIM') ||
+    osReceived !== Boolean(record.osReceived) ||
+    maskReceived !== Boolean(record.maskReceived) ||
+    pcpObs !== (record.pcpObs || '');
+
+  const persistPcpControls = async () => {
+    await updateHandoverReportControls(
+      record.id,
+      {
+        arrInfo,
+        depInfo,
+        billable,
+        osReceived,
+        maskReceived,
+        pcpObs,
+        reportSummaryOverride: record.reportSummaryOverride || '',
+        additionalServices: record.additionalServices || '',
+        overtimeScheduleMinutes: record.overtimeScheduleMinutes || 0,
+        overtimeMaintenanceMinutes: record.overtimeMaintenanceMinutes || 0,
+      },
+      currentUser
+    );
+  };
+
+  const handleSavePcpOnly = async () => {
+    setSavingPcp(true);
+    setDecisionError(null);
+    try {
+      await persistPcpControls();
+      setPcpSavedNotice(true);
+      setTimeout(() => setPcpSavedNotice(false), 2500);
+    } catch (err) {
+      let msg = err instanceof Error ? err.message : 'Erro ao salvar controles PCP.';
+      try {
+        const parsed = JSON.parse(msg) as { error?: string };
+        if (parsed?.error) msg = parsed.error;
+      } catch {
+        // Keep original message
+      }
+      setDecisionError(`Erro ao salvar PCP: ${msg}`);
+    } finally {
+      setSavingPcp(false);
+    }
+  };
+
   const handleDecision = async (decision: 'APROVADO' | 'REJEITADO') => {
     setSubmitting(true);
     setDecisionError(null);
     try {
+      if (hasPcpChanges) {
+        await persistPcpControls();
+      }
       await decideHandoverApproval(
         record.id,
         decision,
@@ -178,9 +247,9 @@ export function HandoverDetailModal({
               </div>
             </div>
             <div>
-              <div className="text-slate-500">Rota / Posição</div>
+              <div className="text-slate-500">Nº O.S. / Check</div>
               <div className="font-mono font-semibold text-slate-900 mt-0.5">
-                {record.origem || '-'} → {record.destino || '-'} · Pos {record.posicao || '-'}
+                {osNumbers} · {record.tipoCheck || '-'}
               </div>
             </div>
             <div>
@@ -190,13 +259,38 @@ export function HandoverDetailModal({
               </div>
             </div>
             <div>
-              <div className="text-slate-500">Homem-Hora / Extra</div>
+              <div className="text-slate-500">Homem-Hora / HE Geral</div>
               <div className="font-mono font-semibold text-[#0F4C81] tabular-nums mt-0.5">
-                {formatMinutesToDecimalHours(record.totalManHoursMinutes)}h · Extra{' '}
-                {record.horaExtra || '00:00'}
+                {formatMinutesToDecimalHours(record.totalManHoursMinutes)}h · HE{' '}
+                {formatMinutesToHHMM(totalOvertimeMin)}
               </div>
             </div>
           </div>
+
+          {(record.additionalServices || (record.teamOvertimeMinutes && record.teamOvertimeMinutes.some((m) => m > 0))) && (
+            <div className="border border-slate-200 rounded-xl p-3.5 text-xs space-y-1.5 bg-white">
+              {record.additionalServices && (
+                <div>
+                  <strong className="text-slate-800">Serviços Adicionais:</strong>{' '}
+                  <span className="text-slate-700">{record.additionalServices}</span>
+                </div>
+              )}
+              {record.teamOvertimeMinutes && record.teamOvertimeMinutes.some((m) => m > 0) && (
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-slate-700">
+                  <strong className="text-slate-800">HE Individual:</strong>
+                  {record.teamNames.map((name, idx) => {
+                    const ot = record.teamOvertimeMinutes?.[idx] || 0;
+                    if (!ot) return null;
+                    return (
+                      <span key={`${name}-${idx}`} className="font-mono">
+                        {name}: {formatMinutesToHHMM(ot)}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Continuity */}
           <div className="border border-slate-200 rounded-xl p-4 space-y-2 text-xs">
@@ -270,10 +364,96 @@ export function HandoverDetailModal({
 
           {/* Approval Actions for Approver / Admin */}
           {canApprove && (
-            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50 space-y-3">
-              <h3 className="text-xs font-semibold text-slate-900">
-                Validação e Aprovação de Registro
-              </h3>
+            <div className="border border-slate-200 rounded-xl p-4 bg-slate-50 space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-slate-900">
+                  Validação, Controles PCP e Aprovação
+                </h3>
+                {pcpSavedNotice && (
+                  <span className="text-xs font-semibold text-emerald-700">
+                    Controles PCP salvos
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 bg-white border border-slate-200 rounded-lg p-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">ARR / PNT</label>
+                  <input
+                    type="text"
+                    value={arrInfo}
+                    onChange={(e) => setArrInfo(e.target.value)}
+                    maxLength={FIELD_LIMITS.arrDepInfoMax}
+                    placeholder="PNT / HH:MM"
+                    className="w-full min-h-[36px] px-2.5 py-1 text-xs font-mono border border-slate-300 rounded-md bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">DEP / SOLO</label>
+                  <input
+                    type="text"
+                    value={depInfo}
+                    onChange={(e) => setDepInfo(e.target.value)}
+                    maxLength={FIELD_LIMITS.arrDepInfoMax}
+                    placeholder="SOLO / HH:MM"
+                    className="w-full min-h-[36px] px-2.5 py-1 text-xs font-mono border border-slate-300 rounded-md bg-white"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mb-1">Cobrar?</label>
+                  <select
+                    value={billable}
+                    onChange={(e) => setBillable(e.target.value as BillableStatus)}
+                    className="w-full min-h-[36px] px-2 py-1 text-xs border border-slate-300 rounded-md bg-white"
+                  >
+                    <option value="SIM">SIM</option>
+                    <option value="NAO">NÃO</option>
+                    <option value="N/A">N/A</option>
+                  </select>
+                </div>
+                <div className="flex flex-col justify-center gap-1.5 pt-1">
+                  <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={osReceived}
+                      onChange={(e) => setOsReceived(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-[#0F4C81]"
+                    />
+                    <span>O.S. Recebida</span>
+                  </label>
+                  <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={maskReceived}
+                      onChange={(e) => setMaskReceived(e.target.checked)}
+                      className="w-3.5 h-3.5 accent-[#0F4C81]"
+                    />
+                    <span>Máscara OK</span>
+                  </label>
+                </div>
+                <div className="col-span-2 sm:col-span-3">
+                  <input
+                    type="text"
+                    value={pcpObs}
+                    onChange={(e) => setPcpObs(e.target.value)}
+                    maxLength={FIELD_LIMITS.pcpObsMax}
+                    placeholder="OBS PCP (opcional)..."
+                    className="w-full min-h-[36px] px-2.5 py-1 text-xs border border-slate-300 rounded-md bg-white"
+                  />
+                </div>
+                <div className="col-span-2 sm:col-span-1 flex justify-end">
+                  <button
+                    type="button"
+                    disabled={savingPcp || submitting || !hasPcpChanges}
+                    onClick={handleSavePcpOnly}
+                    className="w-full min-h-[36px] px-3 py-1 text-xs font-semibold text-[#0F4C81] bg-sky-50 hover:bg-sky-100 disabled:opacity-40 rounded-md flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingPcp ? 'Salvando...' : 'Salvar PCP'}</span>
+                  </button>
+                </div>
+              </div>
+
               {decisionError && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-xs text-red-800">
                   {decisionError}

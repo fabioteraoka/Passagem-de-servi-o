@@ -247,6 +247,18 @@ function mapCheckType(rawCheck: string): { checkType: string; mappedNote?: strin
   if (/\b(DESPRESERV|PRESERV)\b/.test(norm)) {
     return { checkType: 'Despreservação / Preservação' };
   }
+  if (/\b(PINO\s*E\s*FONE|PINO\/FONE|HEADSET)\b/.test(norm)) {
+    return { checkType: 'Pino e Fone' };
+  }
+  if (/\b(DDT|DEDETIZ|DESINSETIZ)\b/.test(norm)) {
+    return { checkType: 'DDT (Dedetização)' };
+  }
+  if (/\b(CARPETE|LIMPEZA\s*INTERNA)\b/.test(norm)) {
+    return { checkType: 'Limpeza Carpete / Interna' };
+  }
+  if (/\bLIFT\b/.test(norm)) {
+    return { checkType: 'Lift c/ Operador' };
+  }
   if (/\b(NON[-\s]?ROUTINE|DEFECT|DEFEITO)\b/.test(norm)) {
     return { checkType: 'Non-Routine / Defect' };
   }
@@ -1099,7 +1111,11 @@ export function parseHandoverFromText(
   const foundHe = mechanicMatches
     .map((m) => m.overtimeHHMM)
     .filter((h): h is string => Boolean(h));
-  const horaExtra = explicitHoraExtra || foundHe[0] || '00:00';
+  const summedTeamHeMinutes = foundHe.reduce((acc, hhmm) => acc + parseOvertimeMinutes(hhmm), 0);
+  const horaExtra =
+    summedTeamHeMinutes > 0
+      ? formatMinutesToHHMM(Math.min(5999, summedTeamHeMinutes))
+      : explicitHoraExtra || '00:00';
 
   // Attach REPORT + ACTION to wo1Obs
   const reportActionParts: string[] = [];
@@ -1170,6 +1186,7 @@ export function parseHandoverFromText(
 
   const teamNames: string[] = [];
   const teamCodes: string[] = [];
+  const teamOvertimeMinutes: number[] = [];
   const seenNames = new Set<string>();
   mechanicMatches.forEach((m) => {
     if (m.status === 'MATCHED' && m.matchedMechanic) {
@@ -1177,9 +1194,23 @@ export function parseHandoverFromText(
         seenNames.add(m.matchedMechanic.name);
         teamNames.push(m.matchedMechanic.name);
         teamCodes.push(m.matchedMechanic.codImp);
+        teamOvertimeMinutes.push(m.overtimeHHMM ? parseOvertimeMinutes(m.overtimeHHMM) : 0);
       }
     }
   });
+
+  const hasAnyTeamOt = teamOvertimeMinutes.some((v) => v > 0);
+  if (teamOvertimeMinutes.length > 0 && !hasAnyTeamOt && explicitHoraExtra) {
+    teamOvertimeMinutes[0] = parseOvertimeMinutes(explicitHoraExtra);
+  }
+
+  const additionalHints: string[] = [];
+  if (/\b(NITROGENIO|GARRAFA\s*DE\s*N2|\bN2\b)\b/.test(bodyNorm)) additionalHints.push('Nitrogênio (N2)');
+  if (/\bLIFT\b/.test(bodyNorm)) additionalHints.push('Lift c/ Operador');
+  if (/\b(DDT|DEDETIZ)\b/.test(bodyNorm)) additionalHints.push('DDT');
+  const additionalServices = additionalHints
+    .join(', ')
+    .slice(0, FIELD_LIMITS.additionalServicesMax);
 
   const draftPatch: Partial<HandoverDraft> = {
     ...(base ? { base } : {}),
@@ -1217,7 +1248,10 @@ export function parseHandoverFromText(
       : {}),
     ...(pendenciasProximoTurno ? { pendenciasProximoTurno } : {}),
     serviceStage,
-    ...(teamNames.length > 0 ? { teamNames, teamCodes } : {}),
+    ...(teamNames.length > 0 ? { teamNames, teamCodes, teamOvertimeMinutes } : {}),
+    ...(additionalServices ? { additionalServices } : {}),
+    ...(pousoTime ? { arrInfo: pousoTime.slice(0, FIELD_LIMITS.arrDepInfoMax) } : {}),
+    ...(decolagem ? { depInfo: decolagem.slice(0, FIELD_LIMITS.arrDepInfoMax) } : {}),
   };
 
   // Extracted summary grid
@@ -1425,11 +1459,12 @@ export function parseHandoverFromText(
       });
     }
 
-    if (heMin > durMin && durMin > 0) {
+    const maxTeamDurMin = durMin * Math.max(1, mechanicMatches.length);
+    if (heMin > maxTeamDurMin && durMin > 0) {
       analysisItems.push({
         id: 'he-exceeds-dur',
         severity: 'PENDENTE',
-        title: `Hora extra (${horaExtra}) maior que o tempo do turno (${formatMinutesToHHMM(durMin)})`,
+        title: `Hora extra (${horaExtra}) maior que o tempo da equipe (${formatMinutesToHHMM(maxTeamDurMin)})`,
         detail: 'Verifique o valor de HE informado no texto.',
       });
     } else if (heMin > 0) {

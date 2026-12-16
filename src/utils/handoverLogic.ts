@@ -10,6 +10,17 @@ export function parseHHMM(value: string): number | null {
   return h * 60 + m;
 }
 
+export function parseFlexibleDurationHHMM(value: string): number {
+  const trimmed = (value || '').trim();
+  if (!trimmed) return 0;
+  const match = trimmed.match(/^(\d{1,3}):(\d{2})$/);
+  if (!match) return 0;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (Number.isNaN(h) || Number.isNaN(m) || h < 0 || m < 0 || m > 59) return 0;
+  return h * 60 + m;
+}
+
 export function computeDurationMinutes(entrada: string, saida: string): number {
   const start = parseHHMM(entrada);
   const end = parseHHMM(saida);
@@ -21,8 +32,8 @@ export function computeDurationMinutes(entrada: string, saida: string): number {
 
 export function parseOvertimeMinutes(horaExtra: string): number {
   if (!horaExtra || !horaExtra.trim()) return 0;
-  const parsed = parseHHMM(horaExtra.trim());
-  return parsed ?? 0;
+  const parsed = parseFlexibleDurationHHMM(horaExtra.trim());
+  return parsed;
 }
 
 export function formatMinutesToHHMM(totalMinutes: number): string {
@@ -34,6 +45,117 @@ export function formatMinutesToHHMM(totalMinutes: number): string {
 
 export function formatMinutesToDecimalHours(totalMinutes: number): string {
   return (Math.max(0, totalMinutes) / 60).toFixed(2);
+}
+
+export function getTeamOvertimeArray(
+  teamCount: number,
+  teamOvertimeMinutes?: number[],
+  fallbackTotalOvertimeMinutes = 0
+): number[] {
+  const len = Math.max(1, teamCount);
+  if (teamOvertimeMinutes && teamOvertimeMinutes.length > 0) {
+    return Array.from({ length: len }, (_, i) =>
+      Math.max(0, Math.min(1440, Math.round(Number(teamOvertimeMinutes[i]) || 0)))
+    );
+  }
+  return Array.from({ length: len }, (_, i) =>
+    i === 0 ? Math.max(0, Math.min(1440, Math.round(fallbackTotalOvertimeMinutes))) : 0
+  );
+}
+
+export function getTotalOvertimeMinutesFromRecord(r: {
+  overtimeMinutes: number;
+  teamOvertimeMinutes?: number[];
+  overtimeScheduleMinutes?: number;
+  overtimeMaintenanceMinutes?: number;
+}): number {
+  const perMechSum = (r.teamOvertimeMinutes || []).reduce(
+    (acc, v) => acc + Math.max(0, Number(v) || 0),
+    0
+  );
+  if (perMechSum > 0) return perMechSum;
+  const splitSum =
+    Math.max(0, Number(r.overtimeScheduleMinutes) || 0) +
+    Math.max(0, Number(r.overtimeMaintenanceMinutes) || 0);
+  if (splitSum > 0) return splitSum;
+  return Math.max(0, Number(r.overtimeMinutes) || 0);
+}
+
+export function extractOsNumbersFromHandover(r: {
+  wo1?: string;
+  wo2?: string;
+  wo3?: string;
+  wo4?: string;
+  referencias?: string;
+  releaseNum?: string;
+}): string {
+  const wos = [r.wo1, r.wo2, r.wo3, r.wo4]
+    .map((v) => (v || '').trim())
+    .filter((v) => v.length > 0 && v.toUpperCase() !== 'ATENDIMENTO');
+  if (wos.length > 0) {
+    return wos.join(' / ');
+  }
+  const refMatch = (r.referencias || '').match(/\bOS[:\s-]*([A-Z0-9/-]{3,20})/i);
+  if (refMatch?.[1]) return refMatch[1].trim();
+  if (r.releaseNum && r.releaseNum.trim()) return r.releaseNum.trim();
+  return '-';
+}
+
+export function buildUnifiedSummaryText(r: HandoverRecord): string {
+  if (r.reportSummaryOverride && r.reportSummaryOverride.trim()) {
+    return r.reportSummaryOverride.trim();
+  }
+  const parts: string[] = [];
+
+  const woDetails = [
+    { wo: r.wo1, obs: r.wo1Obs },
+    { wo: r.wo2, obs: r.wo2Obs },
+    { wo: r.wo3, obs: r.wo3Obs },
+    { wo: r.wo4, obs: r.wo4Obs },
+  ]
+    .filter((item) => item.wo.trim() || item.obs.trim())
+    .map((item) => {
+      const code = item.wo.trim();
+      const obs = item.obs.trim();
+      if (code && obs) return `${code === 'ATENDIMENTO' ? '' : `WO ${code}: `}${obs}`;
+      if (code && code !== 'ATENDIMENTO') return `WO ${code}`;
+      return obs;
+    })
+    .filter(Boolean);
+
+  if (woDetails.length > 0) {
+    parts.push(woDetails.join(' | '));
+  }
+
+  const completedTasks = CHECK_TASKS.filter((t) => r[t.key] === 'OK').map((t) => t.label);
+  const pendingTasks = CHECK_TASKS.filter((t) => r[t.key] === 'PEND').map((t) => t.label);
+  if (completedTasks.length > 0) {
+    parts.push(`Check OK: ${completedTasks.join(', ')}`);
+  }
+  if (pendingTasks.length > 0) {
+    parts.push(`Check PEND: ${pendingTasks.join(', ')}`);
+  }
+
+  if (r.additionalServices && r.additionalServices.trim()) {
+    parts.push(`Adicional: ${r.additionalServices.trim()}`);
+  }
+  if (r.materialEmbarcado && r.materialEmbarcado.trim()) {
+    parts.push(`Material/Tools: ${r.materialEmbarcado.trim()}`);
+  }
+  if (r.outrosServicos && r.outrosServicos.trim()) {
+    parts.push(r.outrosServicos.trim());
+  }
+  if (r.whereStopped && r.whereStopped.trim()) {
+    parts.push(`Parou em: ${r.whereStopped.trim()}`);
+  }
+  if (r.pendenciasProximoTurno && r.pendenciasProximoTurno.trim()) {
+    parts.push(`Pendências: ${r.pendenciasProximoTurno.trim()}`);
+  }
+  if (r.referencias && r.referencias.trim()) {
+    parts.push(`Ref: ${r.referencias.trim()}`);
+  }
+
+  return parts.length > 0 ? parts.join(' | ').slice(0, FIELD_LIMITS.reportSummaryMax) : 'N/A';
 }
 
 export interface HandoverDraft {
@@ -79,9 +201,32 @@ export interface HandoverDraft {
   nextResponsibleCodImp: string;
   teamNames: string[];
   teamCodes: string[];
+  teamOvertimeMinutes?: number[];
+  overtimeScheduleMinutes?: number;
+  overtimeMaintenanceMinutes?: number;
+  additionalServices?: string;
+  arrInfo?: string;
+  depInfo?: string;
+  billable?: 'SIM' | 'NAO' | 'N/A';
+  osReceived?: boolean;
+  maskReceived?: boolean;
+  pcpObs?: string;
+  reportSummaryOverride?: string;
 }
 
 export function generateHandoverText(d: HandoverDraft): string {
+  const teamOt = d.teamOvertimeMinutes || [];
+  const perMechSum = teamOt.reduce((acc, m) => acc + Math.max(0, Number(m) || 0), 0);
+  const splitSum =
+    Math.max(0, Number(d.overtimeScheduleMinutes) || 0) +
+    Math.max(0, Number(d.overtimeMaintenanceMinutes) || 0);
+  const effectiveHe =
+    perMechSum > 0
+      ? formatMinutesToHHMM(perMechSum)
+      : splitSum > 0
+      ? formatMinutesToHHMM(splitSum)
+      : d.horaExtra || '00:00';
+
   const lines: string[] = [];
   lines.push(`PASSAGEM DE SERVIÇO – IMPACTO MNT`);
   lines.push(
@@ -94,7 +239,7 @@ export function generateHandoverText(d: HandoverDraft): string {
     `CHECK: ${d.tipoCheck || '-'} | COMBUSTÍVEL: ${d.combustivelKg ? `${d.combustivelKg} kg` : '-'} | DECOLAGEM: ${d.decolagem || '-'}`
   );
   lines.push(
-    `ENTRADA: ${d.entradaReal || '--:--'} | SAÍDA: ${d.saidaReal || '--:--'} | H. EXTRA: ${d.horaExtra || '00:00'} | RELEASE: ${d.releaseNum || '-'}`
+    `ENTRADA: ${d.entradaReal || '--:--'} | SAÍDA: ${d.saidaReal || '--:--'} | H. EXTRA GERAL: ${effectiveHe} | RELEASE: ${d.releaseNum || '-'}`
   );
 
   if (d.referencias.trim()) {
@@ -135,6 +280,10 @@ export function generateHandoverText(d: HandoverDraft): string {
     lines.push(`ITENS PENDENTES DO CHECK: ${pendTasks.join(', ')}`);
   }
 
+  if (d.additionalServices && d.additionalServices.trim()) {
+    lines.push(`SERVIÇOS ADICIONAIS: ${d.additionalServices.trim()}`);
+  }
+
   if (d.materialEmbarcado.trim()) {
     lines.push(`MATERIAL EMBARCADO (AKE): ${d.materialEmbarcado.trim()}`);
   }
@@ -165,7 +314,8 @@ export function generateHandoverText(d: HandoverDraft): string {
     lines.push('EQUIPE:');
     d.teamNames.forEach((name, idx) => {
       const code = d.teamCodes[idx] || '-';
-      lines.push(`- Técnico ${idx + 1}: ${name} (IMP ${code})`);
+      const mechHe = teamOt[idx] ? ` · HE ${formatMinutesToHHMM(teamOt[idx])}` : '';
+      lines.push(`- Técnico ${idx + 1}: ${name} (IMP ${code})${mechHe}`);
     });
   }
 
@@ -201,7 +351,13 @@ export function analyzeHandoverIssues(
   const normRelease = target.releaseNum.trim().toUpperCase();
   const startMin = parseHHMM(target.entradaReal);
   const durMin = computeDurationMinutes(target.entradaReal, target.saidaReal);
-  const otMin = parseOvertimeMinutes(target.horaExtra);
+  const otMin = getTotalOvertimeMinutesFromRecord({
+    overtimeMinutes: parseOvertimeMinutes(target.horaExtra),
+    teamOvertimeMinutes: target.teamOvertimeMinutes,
+    overtimeScheduleMinutes: target.overtimeScheduleMinutes,
+    overtimeMaintenanceMinutes: target.overtimeMaintenanceMinutes,
+  });
+  const teamCount = Math.max(1, target.teamNames.filter((n) => n.trim().length > 0).length);
 
   // 1. Internal consistency checks
   if (startMin !== null && durMin === 0) {
@@ -222,13 +378,13 @@ export function analyzeHandoverIssues(
     });
   }
 
-  if (otMin > durMin && durMin > 0) {
+  if (otMin > durMin * teamCount && durMin > 0) {
     issues.push({
       id: 'ot-gt-dur',
       severity: 'CRITICA',
       category: 'DIVERGENCIA',
-      title: 'Hora extra maior que a duração do turno',
-      description: `Hora extra (${target.horaExtra}) excede o tempo total trabalhado (${formatMinutesToHHMM(durMin)}).`,
+      title: 'Hora extra maior que a duração total da equipe',
+      description: `Hora extra geral (${formatMinutesToHHMM(otMin)}) excede o limite de Homem-Hora do turno (${formatMinutesToHHMM(durMin * teamCount)}).`,
     });
   }
 
