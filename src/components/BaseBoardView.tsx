@@ -133,15 +133,9 @@ export function BaseBoardView({
     }
   };
 
-  const canEditRecord = (r: HandoverRecord) => {
-    if (currentUser.role === 'admin') return true;
-    return r.createdByUid === currentUser.uid && r.approvalStatus !== 'APROVADO';
-  };
+  const canEditRecord = (_r: HandoverRecord) => true;
 
-  const canDeleteRecord = (r: HandoverRecord) => {
-    if (currentUser.role === 'admin') return true;
-    return r.createdByUid === currentUser.uid && r.approvalStatus === 'PENDENTE';
-  };
+  const canDeleteRecord = (_r: HandoverRecord) => true;
 
   return (
     <div className="space-y-6 pb-20 lg:pb-8">

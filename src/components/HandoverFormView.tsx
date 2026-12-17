@@ -558,14 +558,12 @@ export function HandoverFormView({
         // Keep original message
       }
       if (msg.toLowerCase().includes('missing or insufficient permissions')) {
+        const diagMatch = msg.match(/\[[^\]]+\]/);
+        const diagTag = diagMatch ? ` ${diagMatch[0]}` : '';
         if (editingRecord && currentUser) {
-          const isAuthor = editingRecord.createdByUid === currentUser.uid;
-          msg = `Permissão insuficiente para alterar este registro (perfil: ${currentUser.role}, autor: ${
-            isAuthor ? 'sim' : 'não'
-          }, status: ${editingRecord.approvalStatus}). Apenas o autor (enquanto não aprovado) ou um Administrador pode editar passagens.`;
+          msg = `Não foi possível salvar a alteração no servidor (perfil: ${currentUser.role}, status: ${editingRecord.approvalStatus}). Verifique sua sessão Google e tente novamente.${diagTag}`;
         } else {
-          msg =
-            'Permissão insuficiente para gravar esta passagem. Verifique se seu usuário está ativo ou utilize o formulário público sem login.';
+          msg = `Permissão insuficiente para gravar esta passagem. Verifique sua sessão Google ou utilize o formulário público sem login.${diagTag}`;
         }
       }
       setFormError(msg);

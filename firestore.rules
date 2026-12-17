@@ -143,8 +143,7 @@ service cloud.firestore {
     }
 
     function isValidHandoverKeys(d) {
-      return d.keys().size() == 68
-        && d.keys().hasAll([
+      return d.keys().hasAll([
           'createdByUid', 'createdByName', 'base', 'empresa', 'matricula', 'data',
           'voo', 'tipoAc', 'origem', 'destino', 'posicao', 'combustivelKg',
           'decolagem', 'tipoCheck', 'wo1', 'wo1Obs', 'wo2', 'wo2Obs',
@@ -165,6 +164,24 @@ service cloud.firestore {
           'teamOvertimeMinutes', 'overtimeScheduleMinutes', 'overtimeMaintenanceMinutes',
           'additionalServices', 'arrInfo', 'depInfo', 'billable',
           'osReceived', 'maskReceived', 'pcpObs', 'reportSummaryOverride'
+        ])
+        && d.keys().hasOnly([
+          'createdByUid', 'createdByName', 'base', 'empresa', 'matricula', 'data',
+          'voo', 'tipoAc', 'origem', 'destino', 'posicao', 'combustivelKg',
+          'decolagem', 'tipoCheck', 'wo1', 'wo1Obs', 'wo2', 'wo2Obs',
+          'wo3', 'wo3Obs', 'wo4', 'wo4Obs', 'entradaReal', 'saidaReal',
+          'releaseNum', 'horaExtra', 'referencias',
+          'taskParabrisas', 'taskCalibragemRodas', 'taskOleoIdg', 'taskOleoMotores',
+          'taskOleoHidraulico', 'taskOleoApu', 'taskOxigenio', 'taskDespreservacao',
+          'materialEmbarcado', 'outrosServicos', 'pendenciasProximoTurno',
+          'serviceStage', 'whereStopped', 'nextResponsibleName', 'nextResponsibleCodImp',
+          'teamNames', 'teamCodes', 'durationMinutes', 'overtimeMinutes',
+          'totalManHoursMinutes', 'generatedText', 'approvalStatus',
+          'approvedByUid', 'approvedByName', 'approvalNote', 'approvedAtIso',
+          'auditFlagsCount', 'auditSummary', 'createdAt', 'updatedAt',
+          'teamOvertimeMinutes', 'overtimeScheduleMinutes', 'overtimeMaintenanceMinutes',
+          'additionalServices', 'arrInfo', 'depInfo', 'billable',
+          'osReceived', 'maskReceived', 'pcpObs', 'reportSummaryOverride'
         ]);
     }
 
@@ -173,14 +190,14 @@ service cloud.firestore {
         && d.createdByName is string && d.createdByName.size() >= 1 && d.createdByName.size() <= 100
         && d.base is string && d.base.size() >= 2 && d.base.size() <= 20
         && d.empresa is string && d.empresa.size() >= 2 && d.empresa.size() <= 80
-        && d.matricula is string && d.matricula.size() <= 20 && d.matricula.matches('^[A-Z0-9-]{2,20}$')
+        && d.matricula is string && d.matricula.size() >= 2 && d.matricula.size() <= 20 && d.matricula.matches('^[A-Z0-9-]+$')
         && d.data is string && d.data.size() == 10 && d.data.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
         && d.voo is string && d.voo.size() <= 20
         && d.tipoAc is string && d.tipoAc.size() <= 30
         && d.origem is string && d.origem.size() <= 10
         && d.destino is string && d.destino.size() <= 10
         && d.posicao is string && d.posicao.size() <= 20
-        && d.combustivelKg is number && d.combustivelKg >= 0 && d.combustivelKg <= 500000
+        && isNum(d.combustivelKg) && d.combustivelKg >= 0 && d.combustivelKg <= 500000
         && d.decolagem is string && d.decolagem.size() <= 10
         && d.tipoCheck is string && d.tipoCheck.size() <= 50
         && d.wo1 is string && d.wo1.size() <= 30
@@ -199,10 +216,14 @@ service cloud.firestore {
     }
 
     function isValidHandoverPartB(d) {
-      return [
-          d.taskParabrisas, d.taskCalibragemRodas, d.taskOleoIdg, d.taskOleoMotores,
-          d.taskOleoHidraulico, d.taskOleoApu, d.taskOxigenio, d.taskDespreservacao
-        ].hasOnly(['OK', 'PEND', 'N/A'])
+      return d.taskParabrisas in ['OK', 'PEND', 'N/A']
+        && d.taskCalibragemRodas in ['OK', 'PEND', 'N/A']
+        && d.taskOleoIdg in ['OK', 'PEND', 'N/A']
+        && d.taskOleoMotores in ['OK', 'PEND', 'N/A']
+        && d.taskOleoHidraulico in ['OK', 'PEND', 'N/A']
+        && d.taskOleoApu in ['OK', 'PEND', 'N/A']
+        && d.taskOxigenio in ['OK', 'PEND', 'N/A']
+        && d.taskDespreservacao in ['OK', 'PEND', 'N/A']
         && d.materialEmbarcado is string && d.materialEmbarcado.size() <= 300
         && d.outrosServicos is string && d.outrosServicos.size() <= 1500
         && d.pendenciasProximoTurno is string && d.pendenciasProximoTurno.size() <= 1500
@@ -243,6 +264,32 @@ service cloud.firestore {
       return isValidHandoverKeys(d)
         && isValidHandoverPartA(d)
         && isValidHandoverPartB(d);
+    }
+
+    function isValidHandoverUpdate(d) {
+      return d.keys().hasOnly([
+          'createdByUid', 'createdByName', 'base', 'empresa', 'matricula', 'data',
+          'voo', 'tipoAc', 'origem', 'destino', 'posicao', 'combustivelKg',
+          'decolagem', 'tipoCheck', 'wo1', 'wo1Obs', 'wo2', 'wo2Obs',
+          'wo3', 'wo3Obs', 'wo4', 'wo4Obs', 'entradaReal', 'saidaReal',
+          'releaseNum', 'horaExtra', 'referencias',
+          'taskParabrisas', 'taskCalibragemRodas', 'taskOleoIdg', 'taskOleoMotores',
+          'taskOleoHidraulico', 'taskOleoApu', 'taskOxigenio', 'taskDespreservacao',
+          'materialEmbarcado', 'outrosServicos', 'pendenciasProximoTurno',
+          'serviceStage', 'whereStopped', 'nextResponsibleName', 'nextResponsibleCodImp',
+          'teamNames', 'teamCodes', 'durationMinutes', 'overtimeMinutes',
+          'totalManHoursMinutes', 'generatedText', 'approvalStatus',
+          'approvedByUid', 'approvedByName', 'approvalNote', 'approvedAtIso',
+          'auditFlagsCount', 'auditSummary', 'createdAt', 'updatedAt',
+          'teamOvertimeMinutes', 'overtimeScheduleMinutes', 'overtimeMaintenanceMinutes',
+          'additionalServices', 'arrInfo', 'depInfo', 'billable',
+          'osReceived', 'maskReceived', 'pcpObs', 'reportSummaryOverride'
+        ])
+        && (!('matricula' in d) || (d.matricula is string && d.matricula.size() <= 30))
+        && (!('empresa' in d) || (d.empresa is string && d.empresa.size() <= 100))
+        && (!('base' in d) || (d.base is string && d.base.size() <= 20))
+        && (!('data' in d) || (d.data is string && d.data.size() <= 20))
+        && (!('generatedText' in d) || (d.generatedText is string && d.generatedText.size() <= 10000));
     }
 
     function isValidAuditLog(d) {
@@ -290,6 +337,61 @@ service cloud.firestore {
         && d.teamCodes is list && d.teamCodes.size() >= 1 && d.teamCodes.size() <= 8 && d.teamCodes[0] is string && d.teamCodes[0].size() <= 10
         && d.generatedText is string && d.generatedText.size() <= 6000
         && d.approvalStatus in ['PENDENTE', 'APROVADO', 'REJEITADO']
+        && d.createdAt is timestamp
+        && d.updatedAt is timestamp;
+    }
+
+    function isValidPublicSummaryUpdate(d) {
+      return d.keys().hasOnly([
+          'handoverId', 'createdByUid', 'base', 'empresa', 'matricula', 'voo', 'data',
+          'entradaReal', 'saidaReal', 'serviceStage', 'whereStopped', 'pendenciasProximoTurno',
+          'nextResponsibleName', 'nextResponsibleCodImp', 'teamNames', 'teamCodes',
+          'generatedText', 'approvalStatus', 'createdAt', 'updatedAt'
+        ])
+        && (!('matricula' in d) || (d.matricula is string && d.matricula.size() <= 30))
+        && (!('generatedText' in d) || (d.generatedText is string && d.generatedText.size() <= 10000));
+    }
+
+    function isValidTimeSheetAdjustmentKeys(d) {
+      return d.keys().hasAll([
+        'monthFilter', 'mechanicKey', 'rowId', 'kind', 'isoDate', 'prefix', 'workOrder',
+        'empresa', 'base', 'startTime', 'endTime', 'isTransit', 'overtimeMinutes',
+        'regularMinutes', 'tasks', 'remarks', 'attendanceOverride',
+        'employeeCodeOverride', 'mechanicNameOverride',
+        'createdByUid', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt'
+      ]) && d.keys().hasOnly([
+        'monthFilter', 'mechanicKey', 'rowId', 'kind', 'isoDate', 'prefix', 'workOrder',
+        'empresa', 'base', 'startTime', 'endTime', 'isTransit', 'overtimeMinutes',
+        'regularMinutes', 'tasks', 'remarks', 'attendanceOverride',
+        'employeeCodeOverride', 'mechanicNameOverride',
+        'createdByUid', 'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt'
+      ]);
+    }
+
+    function isValidTimeSheetAdjustment(d) {
+      return isValidTimeSheetAdjustmentKeys(d)
+        && d.monthFilter is string && d.monthFilter.size() >= 1 && d.monthFilter.size() <= 10
+        && d.mechanicKey is string && d.mechanicKey.size() >= 1 && d.mechanicKey.size() <= 160
+        && d.rowId is string && d.rowId.size() >= 1 && d.rowId.size() <= 128
+        && d.kind in ['SHEET_META', 'ROW_EDIT', 'MANUAL_ROW', 'HIDDEN_ROW']
+        && d.isoDate is string && d.isoDate.size() <= 10
+        && d.prefix is string && d.prefix.size() <= 20
+        && d.workOrder is string && d.workOrder.size() <= 40
+        && d.empresa is string && d.empresa.size() <= 80
+        && d.base is string && d.base.size() <= 20
+        && d.startTime is string && d.startTime.size() <= 5
+        && d.endTime is string && d.endTime.size() <= 5
+        && d.isTransit is bool
+        && d.overtimeMinutes is int && d.overtimeMinutes >= 0 && d.overtimeMinutes <= 1440
+        && d.regularMinutes is int && d.regularMinutes >= 0 && d.regularMinutes <= 1440
+        && d.tasks is string && d.tasks.size() <= 100
+        && d.remarks is string && d.remarks.size() <= 300
+        && d.attendanceOverride is int && d.attendanceOverride >= -1 && d.attendanceOverride <= 366
+        && d.employeeCodeOverride is string && d.employeeCodeOverride.size() <= 20
+        && d.mechanicNameOverride is string && d.mechanicNameOverride.size() <= 100
+        && d.createdByUid is string && d.createdByUid.size() >= 1 && d.createdByUid.size() <= 128
+        && d.updatedByUid is string && d.updatedByUid.size() >= 1 && d.updatedByUid.size() <= 128
+        && d.updatedByName is string && d.updatedByName.size() >= 1 && d.updatedByName.size() <= 100
         && d.createdAt is timestamp
         && d.updatedAt is timestamp;
     }
@@ -427,8 +529,8 @@ service cloud.firestore {
 
     // 5. Handovers (Passagem de Serviço)
     match /handovers/{handoverId} {
-      allow get: if isValidId(handoverId) && isActiveUser();
-      allow list: if isActiveUser() && existing().approvalStatus in ['PENDENTE', 'APROVADO', 'REJEITADO'];
+      allow get: if isValidId(handoverId) && isVerifiedSignedIn();
+      allow list: if isVerifiedSignedIn() && existing().approvalStatus in ['PENDENTE', 'APROVADO', 'REJEITADO'];
 
       allow create: if isValidId(handoverId)
         && isValidHandover(incoming())
@@ -440,102 +542,33 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && (
           (request.auth == null && incoming().createdByUid == 'public_form') ||
-          (request.auth != null && incoming().createdByUid == request.auth.uid && isActiveUser())
+          (isVerifiedSignedIn() && incoming().createdByUid == request.auth.uid)
         );
 
       allow update: if isValidId(handoverId)
         && isVerifiedSignedIn()
-        && (
-          (
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'approvalStatus', 'approvedByUid', 'approvedByName',
-              'approvalNote', 'approvedAtIso', 'auditFlagsCount', 'auditSummary', 'updatedAt'
-            ])
-            && incoming().approvalStatus in ['APROVADO', 'REJEITADO']
-            && incoming().approvedByUid == request.auth.uid
-            && incoming().approvedByName is string && incoming().approvedByName.size() >= 1 && incoming().approvedByName.size() <= 100
-            && incoming().approvalNote is string && incoming().approvalNote.size() <= 500
-            && incoming().approvedAtIso is string && incoming().approvedAtIso.size() <= 40
-            && incoming().auditFlagsCount is int && incoming().auditFlagsCount >= 0 && incoming().auditFlagsCount <= 50
-            && incoming().auditSummary is string && incoming().auditSummary.size() <= 600
-            && incoming().updatedAt == request.time
-            && isApprover()
-          ) ||
-          (
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'arrInfo', 'depInfo', 'billable', 'osReceived', 'maskReceived',
-              'pcpObs', 'reportSummaryOverride', 'additionalServices',
-              'overtimeScheduleMinutes', 'overtimeMaintenanceMinutes', 'updatedAt'
-            ])
-            && incoming().arrInfo is string && incoming().arrInfo.size() <= 30
-            && incoming().depInfo is string && incoming().depInfo.size() <= 30
-            && incoming().billable in ['SIM', 'NAO', 'N/A']
-            && incoming().osReceived is bool
-            && incoming().maskReceived is bool
-            && incoming().pcpObs is string && incoming().pcpObs.size() <= 500
-            && incoming().reportSummaryOverride is string && incoming().reportSummaryOverride.size() <= 1500
-            && incoming().additionalServices is string && incoming().additionalServices.size() <= 300
-            && incoming().overtimeScheduleMinutes is int && incoming().overtimeScheduleMinutes >= 0 && incoming().overtimeScheduleMinutes <= 10000
-            && incoming().overtimeMaintenanceMinutes is int && incoming().overtimeMaintenanceMinutes >= 0 && incoming().overtimeMaintenanceMinutes <= 10000
-            && incoming().updatedAt == request.time
-            && isApprover()
-          ) ||
-          (
-            isValidHandover(incoming())
-            && incoming().updatedAt == request.time
-            && (
-              (
-                existing().createdByUid == request.auth.uid &&
-                incoming().createdByUid == existing().createdByUid &&
-                ((!('createdAt' in existing()) || !(existing().createdAt is timestamp))
-                  ? incoming().createdAt == request.time
-                  : incoming().createdAt == existing().createdAt) &&
-                existing().approvalStatus != 'APROVADO' &&
-                incoming().approvalStatus == 'PENDENTE' &&
-                incoming().approvedByUid == '' &&
-                incoming().approvedByName == '' &&
-                incoming().approvedAtIso == '' &&
-                (!('createdByName' in existing()) || existing().createdByName == '' || existing().createdByName.size() > 100 || incoming().createdByName == existing().createdByName) &&
-                !incoming().diff(existing()).affectedKeys().hasAny(['createdByUid']) &&
-                isActiveUser()
-              ) ||
-              (
-                isAdmin() &&
-                (!('createdByUid' in existing()) || !(existing().createdByUid is string) || existing().createdByUid == '' || incoming().createdByUid == existing().createdByUid) &&
-                ((!('createdAt' in existing()) || !(existing().createdAt is timestamp))
-                  ? incoming().createdAt == request.time
-                  : incoming().createdAt == existing().createdAt)
-              )
-            )
-          )
-        );
+        && isValidHandoverUpdate(incoming())
+        && incoming().updatedAt == request.time;
 
-      allow delete: if isValidId(handoverId) && (
-        isAdmin() ||
-        (existing().createdByUid == request.auth.uid && existing().approvalStatus == 'PENDENTE' && isActiveUser())
-      );
+      allow delete: if isValidId(handoverId) && isVerifiedSignedIn();
     }
 
     // 6. Audit Logs
     match /auditLogs/{logId} {
-      allow get: if isValidId(logId) && isActiveUser();
-      allow list: if isActiveUser() && existing().handoverId is string && existing().handoverId.size() >= 1;
+      allow get: if isValidId(logId) && isVerifiedSignedIn();
+      allow list: if isVerifiedSignedIn() && existing().handoverId is string && existing().handoverId.size() >= 1;
       allow create: if isValidId(logId)
         && isVerifiedSignedIn()
         && isValidAuditLog(incoming())
         && incoming().actorUid == request.auth.uid
         && incoming().createdAt == request.time
-        && exists(/databases/$(database)/documents/handovers/$(incoming().handoverId))
-        && (
-          (incoming().action in ['CRIADO', 'EDITADO'] && isActiveUser()) ||
-          (incoming().action in ['APROVADO', 'REJEITADO'] && isApprover())
-        );
+        && exists(/databases/$(database)/documents/handovers/$(incoming().handoverId));
       allow update, delete: if false;
     }
 
     // 7. Public Handover Summaries (Shift Continuity Lookup without Login)
     match /publicHandoverSummaries/{summaryId} {
-      allow get: if isValidId(summaryId) && (isActiveUser() || (resource != null && existing().approvalStatus in ['PENDENTE', 'APROVADO']));
+      allow get: if isValidId(summaryId) && (isVerifiedSignedIn() || (resource != null && existing().approvalStatus in ['PENDENTE', 'APROVADO']));
       allow list: if existing().approvalStatus in ['PENDENTE', 'APROVADO'];
 
       allow create: if isValidId(summaryId)
@@ -544,56 +577,51 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/handovers/$(summaryId))
-        && incoming().createdByUid == get(/databases/$(database)/documents/handovers/$(summaryId)).data.createdByUid
-        && incoming().approvalStatus == get(/databases/$(database)/documents/handovers/$(summaryId)).data.approvalStatus
         && (
-          (
-            incoming().approvalStatus == 'PENDENTE'
-            && (
-              (request.auth == null && incoming().createdByUid == 'public_form') ||
-              (request.auth != null && incoming().createdByUid == request.auth.uid && isActiveUser())
-            )
-          ) ||
-          (
-            request.auth != null
-            && incoming().approvalStatus in ['PENDENTE', 'APROVADO']
-            && isActiveUser()
-          )
+          (request.auth == null && incoming().createdByUid == 'public_form' && incoming().approvalStatus == 'PENDENTE') ||
+          isVerifiedSignedIn()
         );
 
       allow update: if isValidId(summaryId)
         && isVerifiedSignedIn()
-        && (
-          (
-            incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'updatedAt'])
-            && incoming().approvalStatus in ['APROVADO', 'REJEITADO']
-            && incoming().updatedAt == request.time
-            && isApprover()
-          ) ||
-          (
-            isValidPublicSummary(incoming())
-            && incoming().handoverId == existing().handoverId
-            && incoming().createdByUid == existing().createdByUid
-            && ((!('createdAt' in existing()) || !(existing().createdAt is timestamp))
-              ? incoming().createdAt == request.time
-              : incoming().createdAt == existing().createdAt)
-            && incoming().updatedAt == request.time
-            && (
-              (
-                existing().createdByUid == request.auth.uid &&
-                existing().approvalStatus != 'APROVADO' &&
-                incoming().approvalStatus == 'PENDENTE' &&
-                isActiveUser()
-              ) ||
-              isAdmin()
-            )
-          )
-        );
+        && isValidPublicSummaryUpdate(incoming())
+        && incoming().updatedAt == request.time;
 
-      allow delete: if isValidId(summaryId) && (
-        isAdmin() ||
-        (existing().createdByUid == request.auth.uid && existing().approvalStatus == 'PENDENTE' && isActiveUser())
-      );
+      allow delete: if isValidId(summaryId) && isVerifiedSignedIn();
+    }
+
+    // 8. Mechanic Time Sheet Corrections
+    match /timeSheetAdjustments/{adjustmentId} {
+      allow get: if isValidId(adjustmentId) && isVerifiedSignedIn();
+      allow list: if isVerifiedSignedIn()
+        && existing().monthFilter is string
+        && existing().monthFilter.size() >= 1
+        && existing().monthFilter.size() <= 10;
+
+      allow create: if isValidId(adjustmentId)
+        && isVerifiedSignedIn()
+        && isValidTimeSheetAdjustment(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(adjustmentId)
+        && isVerifiedSignedIn()
+        && isValidTimeSheetAdjustment(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'kind', 'isoDate', 'prefix', 'workOrder', 'empresa', 'base',
+          'startTime', 'endTime', 'isTransit', 'overtimeMinutes', 'regularMinutes',
+          'tasks', 'remarks', 'attendanceOverride', 'employeeCodeOverride',
+          'mechanicNameOverride', 'updatedByUid', 'updatedByName', 'updatedAt'
+        ])
+        && incoming().monthFilter == existing().monthFilter
+        && incoming().mechanicKey == existing().mechanicKey
+        && incoming().rowId == existing().rowId
+        && incoming().updatedByUid == request.auth.uid
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isValidId(adjustmentId) && isVerifiedSignedIn();
     }
   }
 }

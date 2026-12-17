@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -13,7 +14,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { DEFAULT_BASE_ITEMS, DEFAULT_COMPANIES, DEFAULT_MECHANICS } from '../data/catalogDefaults';
 import {
   ApprovalStatus,
@@ -29,6 +30,8 @@ import {
   PublicHandoverSummary,
   ServiceStage,
   TaskStatus,
+  TimeSheetAdjustment,
+  TimeSheetAdjustmentKind,
   UserProfile,
   UserRole,
 } from '../types/handover';
@@ -47,6 +50,100 @@ function generateDocId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
   return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
 }
+
+const HANDOVER_SCHEMA_KEYS = new Set<string>([
+  'createdByUid',
+  'createdByName',
+  'base',
+  'empresa',
+  'matricula',
+  'data',
+  'voo',
+  'tipoAc',
+  'origem',
+  'destino',
+  'posicao',
+  'combustivelKg',
+  'decolagem',
+  'tipoCheck',
+  'wo1',
+  'wo1Obs',
+  'wo2',
+  'wo2Obs',
+  'wo3',
+  'wo3Obs',
+  'wo4',
+  'wo4Obs',
+  'entradaReal',
+  'saidaReal',
+  'releaseNum',
+  'horaExtra',
+  'referencias',
+  'taskParabrisas',
+  'taskCalibragemRodas',
+  'taskOleoIdg',
+  'taskOleoMotores',
+  'taskOleoHidraulico',
+  'taskOleoApu',
+  'taskOxigenio',
+  'taskDespreservacao',
+  'materialEmbarcado',
+  'outrosServicos',
+  'pendenciasProximoTurno',
+  'serviceStage',
+  'whereStopped',
+  'nextResponsibleName',
+  'nextResponsibleCodImp',
+  'teamNames',
+  'teamCodes',
+  'durationMinutes',
+  'overtimeMinutes',
+  'totalManHoursMinutes',
+  'generatedText',
+  'approvalStatus',
+  'approvedByUid',
+  'approvedByName',
+  'approvalNote',
+  'approvedAtIso',
+  'auditFlagsCount',
+  'auditSummary',
+  'createdAt',
+  'updatedAt',
+  'teamOvertimeMinutes',
+  'overtimeScheduleMinutes',
+  'overtimeMaintenanceMinutes',
+  'additionalServices',
+  'arrInfo',
+  'depInfo',
+  'billable',
+  'osReceived',
+  'maskReceived',
+  'pcpObs',
+  'reportSummaryOverride',
+]);
+
+const PUBLIC_SUMMARY_SCHEMA_KEYS = new Set<string>([
+  'handoverId',
+  'createdByUid',
+  'base',
+  'empresa',
+  'matricula',
+  'voo',
+  'data',
+  'entradaReal',
+  'saidaReal',
+  'serviceStage',
+  'whereStopped',
+  'pendenciasProximoTurno',
+  'nextResponsibleName',
+  'nextResponsibleCodImp',
+  'teamNames',
+  'teamCodes',
+  'generatedText',
+  'approvalStatus',
+  'createdAt',
+  'updatedAt',
+]);
 
 export function normalizeHandoverRecord(
   id: string,
@@ -625,6 +722,167 @@ export async function createHandover(
   return handoverId;
 }
 
+function diagnoseHandoverRuleChecks(
+  merged: Record<string, unknown>,
+  existingData: Record<string, unknown>
+): string[] {
+  const issues: string[] = [];
+  const mergedKeys = Object.keys(merged);
+  if (mergedKeys.length !== 68) {
+    issues.push(`keysCount=${mergedKeys.length}`);
+  }
+  for (const k of HANDOVER_SCHEMA_KEYS) {
+    if (!(k in merged)) {
+      issues.push(`missing:${k}`);
+    }
+  }
+  for (const k of mergedKeys) {
+    if (!HANDOVER_SCHEMA_KEYS.has(k)) {
+      issues.push(`extra:${k}`);
+    }
+  }
+  const checkStr = (field: string, min: number, max: number) => {
+    const val = merged[field];
+    if (typeof val !== 'string' || val.length < min || val.length > max) {
+      issues.push(`badStr:${field}(${typeof val}:${typeof val === 'string' ? val.length : String(val)})`);
+    }
+  };
+  const checkInt = (field: string, min: number, max: number) => {
+    const val = merged[field];
+    if (typeof val !== 'number' || !Number.isInteger(val) || val < min || val > max) {
+      issues.push(`badInt:${field}=${String(val)}`);
+    }
+  };
+  const checkEnum = (field: string, allowed: string[]) => {
+    const val = merged[field];
+    if (typeof val !== 'string' || !allowed.includes(val)) {
+      issues.push(`badEnum:${field}=${String(val)}`);
+    }
+  };
+
+  checkStr('createdByUid', 0, 128);
+  checkStr('createdByName', 1, 100);
+  checkStr('base', 2, 20);
+  checkStr('empresa', 2, 80);
+  if (typeof merged.matricula !== 'string' || !/^[A-Z0-9-]{2,20}$/.test(merged.matricula)) {
+    issues.push(`bad:matricula(${String(merged.matricula)})`);
+  }
+  if (typeof merged.data !== 'string' || !/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(merged.data)) {
+    issues.push(`bad:data(${String(merged.data)})`);
+  }
+  checkStr('voo', 0, 20);
+  checkStr('tipoAc', 0, 30);
+  checkStr('origem', 0, 10);
+  checkStr('destino', 0, 10);
+  checkStr('posicao', 0, 20);
+  if (
+    typeof merged.combustivelKg !== 'number' ||
+    !Number.isFinite(merged.combustivelKg) ||
+    merged.combustivelKg < 0 ||
+    merged.combustivelKg > 500000
+  ) {
+    issues.push(`badNum:combustivelKg=${String(merged.combustivelKg)}`);
+  }
+  checkStr('decolagem', 0, 10);
+  checkStr('tipoCheck', 0, 50);
+  checkStr('wo1', 0, 30);
+  checkStr('wo1Obs', 0, 250);
+  checkStr('wo2', 0, 30);
+  checkStr('wo2Obs', 0, 250);
+  checkStr('wo3', 0, 30);
+  checkStr('wo3Obs', 0, 250);
+  checkStr('wo4', 0, 30);
+  checkStr('wo4Obs', 0, 250);
+  if (
+    typeof merged.entradaReal !== 'string' ||
+    !/^[0-9]{2}:[0-9]{2}$/.test(merged.entradaReal) ||
+    typeof merged.saidaReal !== 'string' ||
+    !/^[0-9]{2}:[0-9]{2}$/.test(merged.saidaReal)
+  ) {
+    issues.push('bad:time');
+  }
+  checkStr('releaseNum', 0, 40);
+  checkStr('horaExtra', 0, 5);
+  checkStr('referencias', 0, 500);
+
+  for (const tf of [
+    'taskParabrisas',
+    'taskCalibragemRodas',
+    'taskOleoIdg',
+    'taskOleoMotores',
+    'taskOleoHidraulico',
+    'taskOleoApu',
+    'taskOxigenio',
+    'taskDespreservacao',
+  ]) {
+    checkEnum(tf, ['OK', 'PEND', 'N/A']);
+  }
+  checkStr('materialEmbarcado', 0, 300);
+  checkStr('outrosServicos', 0, 1500);
+  checkStr('pendenciasProximoTurno', 0, 1500);
+  checkEnum('serviceStage', ['EM_ANDAMENTO', 'AGUARDANDO_PECA', 'PAUSADO', 'CONCLUIDO']);
+  checkStr('whereStopped', 0, 500);
+  checkStr('nextResponsibleName', 0, 100);
+  checkStr('nextResponsibleCodImp', 0, 10);
+
+  if (
+    !Array.isArray(merged.teamNames) ||
+    merged.teamNames.length < 1 ||
+    merged.teamNames.length > 8 ||
+    typeof merged.teamNames[0] !== 'string' ||
+    merged.teamNames[0].length > 100
+  ) {
+    issues.push('bad:teamNames');
+  }
+  if (
+    !Array.isArray(merged.teamCodes) ||
+    merged.teamCodes.length < 1 ||
+    merged.teamCodes.length > 8 ||
+    typeof merged.teamCodes[0] !== 'string' ||
+    merged.teamCodes[0].length > 10
+  ) {
+    issues.push('bad:teamCodes');
+  }
+  if (
+    !Array.isArray(merged.teamOvertimeMinutes) ||
+    merged.teamOvertimeMinutes.length < 1 ||
+    merged.teamOvertimeMinutes.length > 8 ||
+    typeof merged.teamOvertimeMinutes[0] !== 'number' ||
+    !Number.isInteger(merged.teamOvertimeMinutes[0]) ||
+    merged.teamOvertimeMinutes[0] < 0 ||
+    merged.teamOvertimeMinutes[0] > 1440
+  ) {
+    issues.push(`bad:teamOt0=${String(Array.isArray(merged.teamOvertimeMinutes) ? merged.teamOvertimeMinutes[0] : merged.teamOvertimeMinutes)}`);
+  }
+
+  checkInt('overtimeScheduleMinutes', 0, 10000);
+  checkInt('overtimeMaintenanceMinutes', 0, 10000);
+  checkStr('additionalServices', 0, 300);
+  checkStr('arrInfo', 0, 30);
+  checkStr('depInfo', 0, 30);
+  checkEnum('billable', ['SIM', 'NAO', 'N/A']);
+  if (typeof merged.osReceived !== 'boolean') issues.push('badBool:osReceived');
+  if (typeof merged.maskReceived !== 'boolean') issues.push('badBool:maskReceived');
+  checkStr('pcpObs', 0, 500);
+  checkStr('reportSummaryOverride', 0, 1500);
+  checkInt('durationMinutes', 0, 1440);
+  checkInt('overtimeMinutes', 0, 10000);
+  checkInt('totalManHoursMinutes', 0, 20000);
+  checkStr('generatedText', 0, 6000);
+  checkEnum('approvalStatus', ['PENDENTE', 'APROVADO', 'REJEITADO']);
+  checkStr('approvedByUid', 0, 128);
+  checkStr('approvedByName', 0, 100);
+  checkStr('approvalNote', 0, 500);
+  checkStr('approvedAtIso', 0, 40);
+  checkInt('auditFlagsCount', 0, 50);
+  checkStr('auditSummary', 0, 600);
+
+  if (!(existingData.createdAt instanceof Timestamp) && !merged.createdAt) {
+    issues.push('bad:createdAt');
+  }
+  return issues;
+}
+
 export async function updateHandoverRecord(
   handoverId: string,
   draft: HandoverDraft,
@@ -634,10 +892,14 @@ export async function updateHandoverRecord(
   isAdminOverride: boolean
 ): Promise<void> {
   const path = `handovers/${handoverId}`;
+  let stage = 'validatePayload';
+  let diagInfo = '';
   try {
     const payload = buildValidatedPayload(draft, auditFlagsCount, auditSummary);
     const handoverRef = doc(db, 'handovers', handoverId);
     const summaryRef = doc(db, 'publicHandoverSummaries', handoverId);
+
+    stage = 'getHandoverDoc';
     const handoverSnap = await getDoc(handoverRef);
     const summarySnap = await getDoc(summaryRef).catch(() => null);
 
@@ -653,90 +915,120 @@ export async function updateHandoverRecord(
         ? existingData.approvalStatus
         : 'PENDENTE';
 
-    if (!isAdminOverride && existingApproval === 'APROVADO') {
-      throw new Error(
-        'Esta passagem já foi aprovada pela gestão e não pode mais ser editada sem perfil de Administrador.'
-      );
-    }
+    const hasValidCreatedByUid =
+      typeof existingData.createdByUid === 'string' &&
+      existingData.createdByUid.length > 0 &&
+      existingData.createdByUid.length <= 128;
+    const createdByUid = hasValidCreatedByUid ? (existingData.createdByUid as string) : actor.uid;
 
-    const createdByUid =
-      typeof existingData.createdByUid === 'string' && existingData.createdByUid.length > 0
-        ? existingData.createdByUid
-        : actor.uid;
+    const hasValidCreatedByName =
+      typeof existingData.createdByName === 'string' &&
+      existingData.createdByName.length >= 1 &&
+      existingData.createdByName.length <= FIELD_LIMITS.personNameMax;
     const rawCreatedByName =
       typeof existingData.createdByName === 'string' ? existingData.createdByName : '';
-    const createdByName =
-      rawCreatedByName.trim().length >= 1 && rawCreatedByName.length <= FIELD_LIMITS.personNameMax
-        ? rawCreatedByName
-        : rawCreatedByName.trim().length >= 1
+    const fallbackCreatedByName =
+      rawCreatedByName.trim().length >= 1
         ? sanitizeString(rawCreatedByName, FIELD_LIMITS.personNameMax)
         : sanitizeString(actor.displayName || actor.email || 'Técnico', FIELD_LIMITS.personNameMax) ||
           'Técnico';
 
-    const currentApproval: ApprovalStatus = !isAdminOverride ? 'PENDENTE' : existingApproval;
+    const currentApproval: ApprovalStatus = existingApproval;
 
-    const approvalFields = !isAdminOverride
-      ? {
-          approvalStatus: 'PENDENTE' as ApprovalStatus,
-          approvedByUid: '',
-          approvedByName: '',
-          approvalNote:
-            typeof existingData.approvalNote === 'string'
-              ? sanitizeString(existingData.approvalNote, FIELD_LIMITS.approvalNoteMax)
-              : '',
-          approvedAtIso: '',
-        }
-      : {
-          approvalStatus: currentApproval,
-          approvedByUid:
-            typeof existingData.approvedByUid === 'string'
-              ? sanitizeString(existingData.approvedByUid, 128)
-              : '',
-          approvedByName:
-            typeof existingData.approvedByName === 'string'
-              ? sanitizeString(existingData.approvedByName, FIELD_LIMITS.personNameMax)
-              : '',
-          approvalNote:
-            typeof existingData.approvalNote === 'string'
-              ? sanitizeString(existingData.approvalNote, FIELD_LIMITS.approvalNoteMax)
-              : '',
-          approvedAtIso:
-            typeof existingData.approvedAtIso === 'string'
-              ? sanitizeString(existingData.approvedAtIso, 40)
-              : '',
-        };
+    const approvalFields = {
+      approvalStatus: currentApproval,
+      approvedByUid:
+        typeof existingData.approvedByUid === 'string'
+          ? sanitizeString(existingData.approvedByUid, 128)
+          : '',
+      approvedByName:
+        typeof existingData.approvedByName === 'string'
+          ? sanitizeString(existingData.approvedByName, FIELD_LIMITS.personNameMax)
+          : '',
+      approvalNote:
+        typeof existingData.approvalNote === 'string'
+          ? sanitizeString(existingData.approvalNote, FIELD_LIMITS.approvalNoteMax)
+          : '',
+      approvedAtIso:
+        typeof existingData.approvedAtIso === 'string'
+          ? sanitizeString(existingData.approvedAtIso, 40)
+          : '',
+    };
 
-    const existingCreatedAt =
-      existingData.createdAt instanceof Timestamp ? existingData.createdAt : serverTimestamp();
-
-    await setDoc(handoverRef, {
-      createdByUid,
-      createdByName,
+    const updatePayload: Record<string, unknown> = {
       ...payload,
       ...approvalFields,
-      createdAt: existingCreatedAt,
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (!hasValidCreatedByUid) {
+      updatePayload.createdByUid = createdByUid;
+    }
+    if (!hasValidCreatedByName) {
+      updatePayload.createdByName = fallbackCreatedByName;
+    }
+    if (!(existingData.createdAt instanceof Timestamp)) {
+      updatePayload.createdAt = serverTimestamp();
+    }
+    for (const key of Object.keys(existingData)) {
+      if (!HANDOVER_SCHEMA_KEYS.has(key)) {
+        updatePayload[key] = deleteField();
+      }
+    }
+
+    const simulatedMerged: Record<string, unknown> = { ...existingData };
+    for (const [k, v] of Object.entries(updatePayload)) {
+      if (HANDOVER_SCHEMA_KEYS.has(k)) {
+        simulatedMerged[k] = v;
+      } else {
+        delete simulatedMerged[k];
+      }
+    }
+    const ruleIssues = diagnoseHandoverRuleChecks(simulatedMerged, existingData);
+    const authUser = auth.currentUser;
+    diagInfo = `stage=updateDoc,id=${handoverId},uid=${actor.uid},authUid=${authUser?.uid || ''},email=${actor.email || ''},authEmail=${authUser?.email || ''},ev=${String(
+      authUser?.emailVerified
+    )},admin=${isAdminOverride},existingUid=${String(
+      existingData.createdByUid || ''
+    )},existingKeys=${Object.keys(existingData).length},updateKeys=${Object.keys(updatePayload).length},createdAtTs=${
+      existingData.createdAt instanceof Timestamp
+    },issues=${ruleIssues.length ? ruleIssues.join(';') : 'none'}`;
+
+    stage = 'updateHandoverDoc';
+    await updateDoc(handoverRef, updatePayload);
 
     try {
       const summaryOwnerUid = createdByUid || actor.uid;
       if (summarySnap && summarySnap.exists()) {
         const existingSummary = summarySnap.data() as Record<string, unknown>;
-        await setDoc(summaryRef, {
-          ...buildPublicSummaryFields(
-            handoverId,
-            typeof existingSummary.createdByUid === 'string' && existingSummary.createdByUid
-              ? existingSummary.createdByUid
-              : summaryOwnerUid,
-            payload,
-            currentApproval
-          ),
-          createdAt:
-            existingSummary.createdAt instanceof Timestamp
-              ? existingSummary.createdAt
-              : serverTimestamp(),
+        const existingSummaryUid =
+          typeof existingSummary.createdByUid === 'string' &&
+          existingSummary.createdByUid.length >= 1 &&
+          existingSummary.createdByUid.length <= 128
+            ? existingSummary.createdByUid
+            : summaryOwnerUid;
+        const summaryUpdate: Record<string, unknown> = {
+          ...buildPublicSummaryFields(handoverId, existingSummaryUid, payload, currentApproval),
           updatedAt: serverTimestamp(),
-        });
+        };
+        if (existingSummary.handoverId === handoverId) {
+          delete summaryUpdate.handoverId;
+        }
+        if (
+          typeof existingSummary.createdByUid === 'string' &&
+          existingSummary.createdByUid.length >= 1 &&
+          existingSummary.createdByUid.length <= 128
+        ) {
+          delete summaryUpdate.createdByUid;
+        }
+        if (!(existingSummary.createdAt instanceof Timestamp)) {
+          summaryUpdate.createdAt = serverTimestamp();
+        }
+        for (const key of Object.keys(existingSummary)) {
+          if (!PUBLIC_SUMMARY_SCHEMA_KEYS.has(key)) {
+            summaryUpdate[key] = deleteField();
+          }
+        }
+        await updateDoc(summaryRef, summaryUpdate);
       } else if (currentApproval !== 'REJEITADO') {
         await setDoc(summaryRef, {
           ...buildPublicSummaryFields(handoverId, summaryOwnerUid, payload, currentApproval),
@@ -764,7 +1056,9 @@ export async function updateHandoverRecord(
       // Non-fatal audit log write
     }
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    const baseMsg = error instanceof Error ? error.message : String(error);
+    const enriched = new Error(`${baseMsg} [${diagInfo || `stage=${stage}`}]`);
+    handleFirestoreError(enriched, OperationType.UPDATE, path);
   }
 }
 
@@ -807,15 +1101,19 @@ export async function decideHandoverApproval(
 
     await batch.commit();
 
-    const logId = generateDocId('log');
-    await setDoc(doc(db, 'auditLogs', logId), {
-      handoverId,
-      actorUid: approver.uid,
-      actorName: safeApproverName,
-      action: decision as AuditAction,
-      note: sanitizeString(note || `Registro ${decision.toLowerCase()}`, 500),
-      createdAt: serverTimestamp(),
-    });
+    try {
+      const logId = generateDocId('log');
+      await setDoc(doc(db, 'auditLogs', logId), {
+        handoverId,
+        actorUid: approver.uid,
+        actorName: safeApproverName,
+        action: decision as AuditAction,
+        note: sanitizeString(note || `Registro ${decision.toLowerCase()}`, 500),
+        createdAt: serverTimestamp(),
+      });
+    } catch {
+      // Non-fatal audit log write
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -1071,5 +1369,149 @@ export async function deletePendingInvite(inviteId: string): Promise<void> {
     await deleteDoc(doc(db, 'pendingInvites', inviteId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+function hashFnv1aHex(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i += 1) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+export function makeTimeSheetAdjustmentId(
+  monthFilter: string,
+  mechanicKey: string,
+  rowId: string
+): string {
+  const normMonth = (monthFilter || 'ALL').replace(/[^a-zA-Z0-9_-]/g, '');
+  const h1 = hashFnv1aHex(`${normMonth}::${mechanicKey}::${rowId}`);
+  const h2 = hashFnv1aHex(`${rowId}::${mechanicKey}::${normMonth}`);
+  return `ts_${normMonth}_${h1}${h2}`.slice(0, 120);
+}
+
+export async function fetchTimeSheetAdjustments(
+  monthFilter: string
+): Promise<TimeSheetAdjustment[]> {
+  const path = 'timeSheetAdjustments';
+  try {
+    const cleanMonth = monthFilter.trim();
+    const q = cleanMonth
+      ? query(
+          collection(db, path),
+          where('monthFilter', '==', cleanMonth),
+          limit(500)
+        )
+      : query(
+          collection(db, path),
+          where('monthFilter', '>=', ''),
+          limit(500)
+        );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => ({
+      ...(d.data() as Omit<TimeSheetAdjustment, 'id'>),
+      id: d.id,
+    }));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export type TimeSheetAdjustmentUpsertInput = Omit<
+  TimeSheetAdjustment,
+  'createdByUid' | 'updatedByUid' | 'updatedByName' | 'createdAt' | 'updatedAt'
+>;
+
+export async function saveTimeSheetAdjustmentsBatch(
+  upserts: TimeSheetAdjustmentUpsertInput[],
+  deleteIds: string[],
+  actor: UserProfile
+): Promise<void> {
+  if (upserts.length === 0 && deleteIds.length === 0) return;
+  const path = 'timeSheetAdjustments';
+  const safeActorName =
+    sanitizeString(actor.displayName || actor.email || 'Aprovador', FIELD_LIMITS.personNameMax) ||
+    'Aprovador';
+
+  try {
+    // Pre-fetch any docs we're updating so createdByUid & createdAt remain strictly immutable
+    const existingSnapshots = await Promise.all(
+      upserts.map((item) => getDoc(doc(db, path, item.id)))
+    );
+
+    const batch = writeBatch(db);
+
+    upserts.forEach((item, idx) => {
+      const ref = doc(db, path, item.id);
+      const snap = existingSnapshots[idx];
+      const existingData = snap.exists()
+        ? (snap.data() as Record<string, unknown>)
+        : null;
+
+      const safeKind: TimeSheetAdjustmentKind =
+        item.kind === 'SHEET_META' ||
+        item.kind === 'ROW_EDIT' ||
+        item.kind === 'MANUAL_ROW' ||
+        item.kind === 'HIDDEN_ROW'
+          ? item.kind
+          : 'ROW_EDIT';
+
+      const createdByUid =
+        existingData && typeof existingData.createdByUid === 'string' && existingData.createdByUid
+          ? existingData.createdByUid
+          : actor.uid;
+
+      const createdAt =
+        existingData && existingData.createdAt instanceof Timestamp
+          ? existingData.createdAt
+          : serverTimestamp();
+
+      batch.set(ref, {
+        monthFilter: sanitizeString(item.monthFilter || 'ALL', 10) || 'ALL',
+        mechanicKey: sanitizeString(item.mechanicKey, 160) || '-',
+        rowId: sanitizeString(item.rowId, 128) || 'meta',
+        kind: safeKind,
+        isoDate: sanitizeString(item.isoDate || '', 10),
+        prefix: sanitizeString((item.prefix || '').toUpperCase(), FIELD_LIMITS.matriculaMax),
+        workOrder: sanitizeString((item.workOrder || '').toUpperCase(), FIELD_LIMITS.tsWorkOrderMax),
+        empresa: sanitizeString(item.empresa || '', FIELD_LIMITS.empresaMax),
+        base: sanitizeString((item.base || '').toUpperCase(), FIELD_LIMITS.baseMax),
+        startTime: sanitizeString(item.startTime || '', 5),
+        endTime: sanitizeString(item.endTime || '', 5),
+        isTransit: Boolean(item.isTransit),
+        overtimeMinutes: Math.max(0, Math.min(1440, Math.round(Number(item.overtimeMinutes) || 0))),
+        regularMinutes: Math.max(0, Math.min(1440, Math.round(Number(item.regularMinutes) || 0))),
+        tasks: sanitizeString(item.tasks || '', FIELD_LIMITS.tsTasksMax),
+        remarks: sanitizeString(item.remarks || '', FIELD_LIMITS.tsRemarksMax),
+        attendanceOverride: Math.max(
+          -1,
+          Math.min(366, Math.round(Number(item.attendanceOverride ?? -1)))
+        ),
+        employeeCodeOverride: sanitizeString(
+          item.employeeCodeOverride || '',
+          FIELD_LIMITS.tsEmployeeCodeMax
+        ),
+        mechanicNameOverride: sanitizeString(
+          item.mechanicNameOverride || '',
+          FIELD_LIMITS.personNameMax
+        ),
+        createdByUid,
+        updatedByUid: actor.uid,
+        updatedByName: safeActorName,
+        createdAt,
+        updatedAt: serverTimestamp(),
+      });
+    });
+
+    for (const delId of deleteIds) {
+      if (!delId) continue;
+      batch.delete(doc(db, path, delId));
+    }
+
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

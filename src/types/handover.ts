@@ -181,6 +181,36 @@ export interface AuditIssue {
   relatedHandoverId?: string;
 }
 
+export type TimeSheetAdjustmentKind = 'SHEET_META' | 'ROW_EDIT' | 'MANUAL_ROW' | 'HIDDEN_ROW';
+
+export interface TimeSheetAdjustment {
+  id: string;
+  monthFilter: string;
+  mechanicKey: string;
+  rowId: string;
+  kind: TimeSheetAdjustmentKind;
+  isoDate: string;
+  prefix: string;
+  workOrder: string;
+  empresa: string;
+  base: string;
+  startTime: string;
+  endTime: string;
+  isTransit: boolean;
+  overtimeMinutes: number;
+  regularMinutes: number;
+  tasks: string;
+  remarks: string;
+  attendanceOverride: number;
+  employeeCodeOverride: string;
+  mechanicNameOverride: string;
+  createdByUid?: string;
+  updatedByUid?: string;
+  updatedByName?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
+}
+
 export const FIELD_LIMITS = {
   baseMax: 20,
   empresaMax: 80,
@@ -211,4 +241,8 @@ export const FIELD_LIMITS = {
   generatedTextMax: 6000,
   approvalNoteMax: 500,
   auditSummaryMax: 600,
+  tsWorkOrderMax: 40,
+  tsTasksMax: 100,
+  tsRemarksMax: 300,
+  tsEmployeeCodeMax: 20,
 } as const;

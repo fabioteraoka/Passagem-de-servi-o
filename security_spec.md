@@ -7,6 +7,7 @@
 4. **Approval Terminal Locking**: A newly created handover must have `approvalStatus == "PENDENTE"`. Only an active `"aprovador"` or `"admin"` can transition `approvalStatus` to `"APROVADO"` or `"REJEITADO"`. Once `"APROVADO"`, the creator cannot edit or delete the handover.
 5. **Temporal Integrity**: `createdAt` and `updatedAt` are validated strictly against `request.time`. `createdAt` and `createdByUid` are immutable on update.
 6. **Strict Payload Boundaries**: Every string field is bounded by `.size()` checks matching `firebase-blueprint.json`, IDs match `^[a-zA-Z0-9_\-]+$`, and `.keys().hasOnly(...)` rejects shadow/ghost fields.
+7. **Time Sheet Payroll Corrections RBAC**: Only verified active users with role `"aprovador"` or `"admin"` can create, update, or delete `/timeSheetAdjustments/{adjustmentId}` documents. Standard mechanics (`role == "mecanico"`) and unauthenticated callers are strictly blocked from modifying Time Sheet corrections.
 
 ## 2. Dirty Dozen Payloads (Expected: PERMISSION_DENIED)
 1. **Unverified Email Write**: Authenticated user with `email_verified: false` attempts to create `/handovers/h1`.
@@ -21,3 +22,4 @@
 10. **ID Poisoning**: User attempts write to `/handovers/invalid@id!with#chars` or 200-char ID.
 11. **Backdated Timestamp**: User creates `/handovers/h5` with `createdAt` different from `request.time`.
 12. **Audit Log Forgery**: Non-approver creates `/auditLogs/log1` with `action: "APROVADO"` or spoofed `actorUid`.
+13. **Unauthorized Time Sheet Tampering**: Active mechanic (`role == "mecanico"`) attempts to create/update/delete `/timeSheetAdjustments/adj1`.

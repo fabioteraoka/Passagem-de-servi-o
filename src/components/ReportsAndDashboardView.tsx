@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ChevronDown,
@@ -6,6 +6,7 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  Lock,
   Plus,
   RotateCcw,
   Save,
@@ -19,6 +20,7 @@ import {
   FIELD_LIMITS,
   HandoverRecord,
   MechanicItem,
+  TimeSheetAdjustment,
   UserProfile,
 } from '../types/handover';
 import {
@@ -54,7 +56,11 @@ import {
   parseFlexibleDurationHHMM,
 } from '../utils/handoverLogic';
 import {
+  fetchTimeSheetAdjustments,
   HandoverReportControlsPatch,
+  makeTimeSheetAdjustmentId,
+  saveTimeSheetAdjustmentsBatch,
+  TimeSheetAdjustmentUpsertInput,
   updateHandoverReportControls,
 } from '../services/firestoreService';
 import { ReportBrandHeader } from './ReportBrandHeader';
@@ -141,24 +147,42 @@ export function ReportsAndDashboardView({
   const [savingRowId, setSavingRowId] = useState<string | null>(null);
   const [inlineError, setInlineError] = useState<string | null>(null);
 
-  // Per-mechanic Time Sheet local adjustments (inline overrides, manual rows, attendance count)
-  const [tsRowEdits, setTsRowEdits] = useState<
-    Record<
-      string,
-      Partial<{
-        isTransit: boolean;
-        overtimeText: string;
-        tasks: string;
-        remarks: string;
-      }>
-    >
-  >({});
-  const [tsManualRowsByMech, setTsManualRowsByMech] = useState<
+  // Per-mechanic Time Sheet cloud persistence + local draft edits (approver/admin only)
+  interface TsRowDraftPatch {
+    isoDate?: string;
+    prefix?: string;
+    workOrder?: string;
+    empresa?: string;
+    startTime?: string;
+    endTime?: string;
+    isTransit?: boolean;
+    overtimeText?: string;
+    tasks?: string;
+    remarks?: string;
+  }
+
+  interface TsMetaDraftPatch {
+    attendanceOverride?: number | null;
+    employeeCodeOverride?: string;
+    mechanicNameOverride?: string;
+  }
+
+  const [savedTimeSheetAdjustments, setSavedTimeSheetAdjustments] = useState<
+    TimeSheetAdjustment[]
+  >([]);
+  const [loadingTsAdjustments, setLoadingTsAdjustments] = useState(false);
+  const [savingTimeSheet, setSavingTimeSheet] = useState(false);
+  const [showHiddenRowsPanel, setShowHiddenRowsPanel] = useState(false);
+
+  const [tsRowEdits, setTsRowEdits] = useState<Record<string, TsRowDraftPatch>>({});
+  const [tsHiddenOverrides, setTsHiddenOverrides] = useState<Record<string, boolean>>({});
+  const [tsManualAddedByScope, setTsManualAddedByScope] = useState<
     Record<string, MechanicTimeSheetRow[]>
   >({});
-  const [tsAttendanceOverrides, setTsAttendanceOverrides] = useState<Record<string, number | null>>(
-    {}
-  );
+  const [tsManualDeletedByScope, setTsManualDeletedByScope] = useState<
+    Record<string, Record<string, boolean>>
+  >({});
+  const [tsMetaEdits, setTsMetaEdits] = useState<Record<string, TsMetaDraftPatch>>({});
   const [showAddManualModal, setShowAddManualModal] = useState(false);
   const [manualDraft, setManualDraft] = useState({
     isoDate: `${getCurrentMonthString()}-01`,
@@ -173,9 +197,27 @@ export function ReportsAndDashboardView({
     remarks: '',
   });
 
+  const activeTsMonthKey = (monthFilter || '').trim() || 'ALL';
+
+  const loadTimeSheetAdjustments = useCallback(async (targetMonth: string) => {
+    setLoadingTsAdjustments(true);
+    try {
+      const items = await fetchTimeSheetAdjustments((targetMonth || '').trim() || 'ALL');
+      setSavedTimeSheetAdjustments(items);
+    } catch (err) {
+      console.warn('Erro ao carregar correções do Time Sheet:', err);
+    } finally {
+      setLoadingTsAdjustments(false);
+    }
+  }, []);
+
   useEffect(() => {
     void getImpactoLogoPngDataUrl();
   }, []);
+
+  useEffect(() => {
+    void loadTimeSheetAdjustments(monthFilter);
+  }, [monthFilter, loadTimeSheetAdjustments]);
 
   const uniqueBases = useMemo(
     () =>
@@ -239,21 +281,37 @@ export function ReportsAndDashboardView({
   );
 
   const mechanicOptions = useMemo(
-    () => listMechanicTimeSheetOptions(payrollScopeRecords, mechanics, monthFilter),
-    [payrollScopeRecords, mechanics, monthFilter]
+    () =>
+      listMechanicTimeSheetOptions(
+        payrollScopeRecords,
+        mechanics,
+        monthFilter,
+        savedTimeSheetAdjustments
+      ),
+    [payrollScopeRecords, mechanics, monthFilter, savedTimeSheetAdjustments]
   );
 
-  const applyTimeSheetAdjustments = (
-    baseDoc: MechanicTimeSheetDocument
-  ): MechanicTimeSheetDocument => {
-    const manualRows = tsManualRowsByMech[baseDoc.mechanicKey] || [];
-    const combinedRows = [...baseDoc.rows, ...manualRows]
-      .map((row) => {
-        const editKey = `${baseDoc.mechanicKey}::${row.rowId}`;
+  const applyTimeSheetDrafts = useCallback(
+    (savedDoc: MechanicTimeSheetDocument): MechanicTimeSheetDocument => {
+      const scopeKey = `${activeTsMonthKey}::${savedDoc.mechanicKey}`;
+      const deletedManualMap = tsManualDeletedByScope[scopeKey] || {};
+      const draftManualRows = tsManualAddedByScope[scopeKey] || [];
+      const metaPatch = tsMetaEdits[scopeKey];
+
+      const applyPatchToRow = (row: MechanicTimeSheetRow): MechanicTimeSheetRow => {
+        const editKey = `${scopeKey}::${row.rowId}`;
         const edit = tsRowEdits[editKey];
         if (!edit) return row;
+        const nextIso = edit.isoDate !== undefined ? edit.isoDate : row.isoDate;
         return {
           ...row,
+          isoDate: nextIso,
+          dateFormatted: formatIsoDatePtShort(nextIso),
+          prefix: edit.prefix !== undefined ? edit.prefix : row.prefix,
+          workOrder: edit.workOrder !== undefined ? edit.workOrder : row.workOrder,
+          empresa: edit.empresa !== undefined ? edit.empresa : row.empresa,
+          startTime: edit.startTime !== undefined ? edit.startTime : row.startTime,
+          endTime: edit.endTime !== undefined ? edit.endTime : row.endTime,
           isTransit: edit.isTransit !== undefined ? edit.isTransit : row.isTransit,
           overtimeMinutes:
             edit.overtimeText !== undefined
@@ -262,34 +320,92 @@ export function ReportsAndDashboardView({
           tasks: edit.tasks !== undefined ? edit.tasks : row.tasks,
           remarks: edit.remarks !== undefined ? edit.remarks : row.remarks,
         };
-      })
-      .sort((a, b) => {
+      };
+
+      const visibleRows: MechanicTimeSheetRow[] = [];
+      const hiddenRows: MechanicTimeSheetRow[] = [];
+
+      for (const row of savedDoc.rows) {
+        if (row.isManual && deletedManualMap[row.rowId]) {
+          continue;
+        }
+        const hideOverride = tsHiddenOverrides[`${scopeKey}::${row.rowId}`];
+        if (!row.isManual && hideOverride === true) {
+          hiddenRows.push(row);
+          continue;
+        }
+        visibleRows.push(applyPatchToRow(row));
+      }
+
+      for (const hRow of savedDoc.hiddenRows) {
+        const hideOverride = tsHiddenOverrides[`${scopeKey}::${hRow.rowId}`];
+        if (hideOverride === false) {
+          visibleRows.push(applyPatchToRow(hRow));
+        } else {
+          hiddenRows.push(hRow);
+        }
+      }
+
+      for (const mRow of draftManualRows) {
+        visibleRows.push(applyPatchToRow(mRow));
+      }
+
+      visibleRows.sort((a, b) => {
         const dCmp = a.isoDate.localeCompare(b.isoDate);
         if (dCmp !== 0) return dCmp;
         return a.startTime.localeCompare(b.startTime);
       });
 
-    const attKey = `${baseDoc.mechanicKey}::${monthFilter}`;
-    return finalizeMechanicTimeSheetDocument({
-      mechanicKey: baseDoc.mechanicKey,
-      codImp: baseDoc.codImp,
-      mechanicName: baseDoc.mechanicName,
-      monthFilter: baseDoc.monthFilter,
-      rows: combinedRows,
-      attendanceOverride: tsAttendanceOverrides[attKey],
-    });
-  };
+      const attendanceOverride =
+        metaPatch?.attendanceOverride !== undefined
+          ? metaPatch.attendanceOverride
+          : savedDoc.attendanceOverride;
+      const employeeCodeOverride =
+        metaPatch?.employeeCodeOverride !== undefined
+          ? metaPatch.employeeCodeOverride
+          : savedDoc.employeeCodeOverride;
+      const mechanicNameOverride =
+        metaPatch?.mechanicNameOverride !== undefined
+          ? metaPatch.mechanicNameOverride
+          : savedDoc.mechanicNameOverride;
+
+      return finalizeMechanicTimeSheetDocument({
+        mechanicKey: savedDoc.mechanicKey,
+        codImp: savedDoc.codImp,
+        mechanicName: savedDoc.mechanicName,
+        monthFilter: savedDoc.monthFilter,
+        rows: visibleRows,
+        hiddenRows,
+        attendanceOverride,
+        employeeCodeOverride,
+        mechanicNameOverride,
+        lastCorrectedByName: savedDoc.lastCorrectedByName,
+      });
+    },
+    [
+      activeTsMonthKey,
+      tsRowEdits,
+      tsHiddenOverrides,
+      tsManualAddedByScope,
+      tsManualDeletedByScope,
+      tsMetaEdits,
+    ]
+  );
 
   const allTimeSheets = useMemo(() => {
-    const rawDocs = buildAllMechanicTimeSheets(payrollScopeRecords, mechanics, monthFilter);
-    return rawDocs.map(applyTimeSheetAdjustments);
+    const rawDocs = buildAllMechanicTimeSheets(
+      payrollScopeRecords,
+      mechanics,
+      monthFilter,
+      savedTimeSheetAdjustments
+    );
+    return rawDocs.map(applyTimeSheetDrafts);
   }, [
     payrollScopeRecords,
     mechanics,
     monthFilter,
-    tsRowEdits,
-    tsManualRowsByMech,
-    tsAttendanceOverrides,
+    savedTimeSheetAdjustments,
+    applyTimeSheetDrafts,
   ]);
 
   const selectedTimeSheet: MechanicTimeSheetDocument | null = useMemo(() => {
@@ -298,17 +414,40 @@ export function ReportsAndDashboardView({
       payrollScopeRecords,
       mechanics,
       mechanicFilterKey,
-      monthFilter
+      monthFilter,
+      savedTimeSheetAdjustments
     );
-    return applyTimeSheetAdjustments(baseDoc);
+    return applyTimeSheetDrafts(baseDoc);
   }, [
     mechanicFilterKey,
     payrollScopeRecords,
     mechanics,
     monthFilter,
+    savedTimeSheetAdjustments,
+    applyTimeSheetDrafts,
+  ]);
+
+  const activeScopeKey = selectedTimeSheet
+    ? `${activeTsMonthKey}::${selectedTimeSheet.mechanicKey}`
+    : '';
+
+  const pendingTsChangesCount = useMemo(() => {
+    if (!activeScopeKey) return 0;
+    const prefix = `${activeScopeKey}::`;
+    let count = 0;
+    count += Object.keys(tsRowEdits).filter((k) => k.startsWith(prefix)).length;
+    count += Object.keys(tsHiddenOverrides).filter((k) => k.startsWith(prefix)).length;
+    count += (tsManualAddedByScope[activeScopeKey] || []).length;
+    count += Object.values(tsManualDeletedByScope[activeScopeKey] || {}).filter(Boolean).length;
+    if (tsMetaEdits[activeScopeKey]) count += 1;
+    return count;
+  }, [
+    activeScopeKey,
     tsRowEdits,
-    tsManualRowsByMech,
-    tsAttendanceOverrides,
+    tsHiddenOverrides,
+    tsManualAddedByScope,
+    tsManualDeletedByScope,
+    tsMetaEdits,
   ]);
 
   const mechanicRows = useMemo(
@@ -479,6 +618,240 @@ export function ReportsAndDashboardView({
       setInlineError(`Não foi possível salvar ${row.matricula}: ${msg}`);
     } finally {
       setSavingRowId(null);
+    }
+  };
+
+  const discardActiveTimeSheetDraft = () => {
+    if (!activeScopeKey) return;
+    const prefix = `${activeScopeKey}::`;
+    setTsRowEdits((prev) => {
+      const next = { ...prev };
+      Object.keys(next).forEach((k) => {
+        if (k.startsWith(prefix)) delete next[k];
+      });
+      return next;
+    });
+    setTsHiddenOverrides((prev) => {
+      const next = { ...prev };
+      Object.keys(next).forEach((k) => {
+        if (k.startsWith(prefix)) delete next[k];
+      });
+      return next;
+    });
+    setTsManualAddedByScope((prev) => {
+      const next = { ...prev };
+      delete next[activeScopeKey];
+      return next;
+    });
+    setTsManualDeletedByScope((prev) => {
+      const next = { ...prev };
+      delete next[activeScopeKey];
+      return next;
+    });
+    setTsMetaEdits((prev) => {
+      const next = { ...prev };
+      delete next[activeScopeKey];
+      return next;
+    });
+    setInlineError(null);
+  };
+
+  const handleSaveTimeSheetChanges = async () => {
+    if (!canValidate || !selectedTimeSheet || !activeScopeKey) return;
+    setSavingTimeSheet(true);
+    setInlineError(null);
+
+    try {
+      const mechKey = selectedTimeSheet.mechanicKey;
+      const scopePrefix = `${activeScopeKey}::`;
+      const savedForScope = savedTimeSheetAdjustments.filter(
+        (a) => a.monthFilter === activeTsMonthKey && a.mechanicKey === mechKey
+      );
+      const savedByRowId = new Map(savedForScope.map((a) => [a.rowId, a]));
+
+      const upserts: TimeSheetAdjustmentUpsertInput[] = [];
+      const deleteIds = new Set<string>();
+      const rowById = new Map(selectedTimeSheet.rows.map((r) => [r.rowId, r]));
+      const addedManualSet = new Set(
+        (tsManualAddedByScope[activeScopeKey] || []).map((r) => r.rowId)
+      );
+      const deletedManualMap = tsManualDeletedByScope[activeScopeKey] || {};
+
+      // 1. Header / Attendance metadata override
+      const metaPatch = tsMetaEdits[activeScopeKey];
+      if (metaPatch) {
+        const savedMeta = savedByRowId.get('meta');
+        const nextAtt =
+          metaPatch.attendanceOverride !== undefined
+            ? metaPatch.attendanceOverride === null
+              ? -1
+              : Math.max(0, Math.round(metaPatch.attendanceOverride))
+            : savedMeta?.attendanceOverride ?? -1;
+        const nextEmp = (
+          metaPatch.employeeCodeOverride !== undefined
+            ? metaPatch.employeeCodeOverride
+            : savedMeta?.employeeCodeOverride ?? ''
+        ).trim();
+        const nextName = (
+          metaPatch.mechanicNameOverride !== undefined
+            ? metaPatch.mechanicNameOverride
+            : savedMeta?.mechanicNameOverride ?? ''
+        ).trim();
+
+        const metaDocId = makeTimeSheetAdjustmentId(activeTsMonthKey, mechKey, 'meta');
+        if (nextAtt < 0 && !nextEmp && !nextName) {
+          if (savedMeta) deleteIds.add(savedMeta.id || metaDocId);
+        } else {
+          upserts.push({
+            id: metaDocId,
+            monthFilter: activeTsMonthKey,
+            mechanicKey: mechKey,
+            rowId: 'meta',
+            kind: 'SHEET_META',
+            isoDate: '',
+            prefix: '',
+            workOrder: '',
+            empresa: '',
+            base: '',
+            startTime: '',
+            endTime: '',
+            isTransit: false,
+            overtimeMinutes: 0,
+            regularMinutes: 0,
+            tasks: '',
+            remarks: '',
+            attendanceOverride: nextAtt,
+            employeeCodeOverride: nextEmp,
+            mechanicNameOverride: nextName,
+          });
+        }
+      }
+
+      // 2. Hidden / Restored handover rows
+      Object.entries(tsHiddenOverrides).forEach(([fullKey, hideFlag]) => {
+        if (!fullKey.startsWith(scopePrefix)) return;
+        const rowId = fullKey.slice(scopePrefix.length);
+        const docId = makeTimeSheetAdjustmentId(activeTsMonthKey, mechKey, rowId);
+        if (hideFlag) {
+          upserts.push({
+            id: docId,
+            monthFilter: activeTsMonthKey,
+            mechanicKey: mechKey,
+            rowId,
+            kind: 'HIDDEN_ROW',
+            isoDate: '',
+            prefix: '',
+            workOrder: '',
+            empresa: '',
+            base: '',
+            startTime: '',
+            endTime: '',
+            isTransit: false,
+            overtimeMinutes: 0,
+            regularMinutes: 0,
+            tasks: '',
+            remarks: '',
+            attendanceOverride: -1,
+            employeeCodeOverride: '',
+            mechanicNameOverride: '',
+          });
+        } else if (
+          savedByRowId.get(rowId)?.kind === 'HIDDEN_ROW' &&
+          !tsRowEdits[`${scopePrefix}${rowId}`]
+        ) {
+          deleteIds.add(savedByRowId.get(rowId)?.id || docId);
+        }
+      });
+
+      // 3. Inline row edits (existing handover rows OR already-saved manual rows)
+      Object.keys(tsRowEdits).forEach((fullKey) => {
+        if (!fullKey.startsWith(scopePrefix)) return;
+        const rowId = fullKey.slice(scopePrefix.length);
+        if (tsHiddenOverrides[fullKey] === true) return;
+        if (deletedManualMap[rowId]) return;
+        if (addedManualSet.has(rowId)) return;
+        const finalRow = rowById.get(rowId);
+        if (!finalRow) return;
+
+        const docId = makeTimeSheetAdjustmentId(activeTsMonthKey, mechKey, rowId);
+        upserts.push({
+          id: docId,
+          monthFilter: activeTsMonthKey,
+          mechanicKey: mechKey,
+          rowId,
+          kind: finalRow.isManual ? 'MANUAL_ROW' : 'ROW_EDIT',
+          isoDate: finalRow.isoDate,
+          prefix: finalRow.prefix,
+          workOrder: finalRow.workOrder,
+          empresa: finalRow.empresa,
+          base: finalRow.base,
+          startTime: finalRow.startTime,
+          endTime: finalRow.endTime,
+          isTransit: finalRow.isTransit,
+          overtimeMinutes: finalRow.overtimeMinutes,
+          regularMinutes: finalRow.regularMinutes,
+          tasks: finalRow.tasks,
+          remarks: finalRow.remarks,
+          attendanceOverride: -1,
+          employeeCodeOverride: '',
+          mechanicNameOverride: '',
+        });
+      });
+
+      // 4. Newly added manual rows in this draft
+      (tsManualAddedByScope[activeScopeKey] || []).forEach((mRow) => {
+        const finalRow = rowById.get(mRow.rowId) || mRow;
+        const docId = makeTimeSheetAdjustmentId(activeTsMonthKey, mechKey, finalRow.rowId);
+        upserts.push({
+          id: docId,
+          monthFilter: activeTsMonthKey,
+          mechanicKey: mechKey,
+          rowId: finalRow.rowId,
+          kind: 'MANUAL_ROW',
+          isoDate: finalRow.isoDate,
+          prefix: finalRow.prefix,
+          workOrder: finalRow.workOrder,
+          empresa: finalRow.empresa,
+          base: finalRow.base,
+          startTime: finalRow.startTime,
+          endTime: finalRow.endTime,
+          isTransit: finalRow.isTransit,
+          overtimeMinutes: finalRow.overtimeMinutes,
+          regularMinutes: finalRow.regularMinutes,
+          tasks: finalRow.tasks,
+          remarks: finalRow.remarks,
+          attendanceOverride: -1,
+          employeeCodeOverride: '',
+          mechanicNameOverride: '',
+        });
+      });
+
+      // 5. Deleted saved manual rows
+      Object.entries(deletedManualMap).forEach(([rowId, isDel]) => {
+        if (!isDel) return;
+        const saved = savedByRowId.get(rowId);
+        if (saved) {
+          deleteIds.add(saved.id || makeTimeSheetAdjustmentId(activeTsMonthKey, mechKey, rowId));
+        }
+      });
+
+      await saveTimeSheetAdjustmentsBatch(upserts, Array.from(deleteIds), currentUser);
+      discardActiveTimeSheetDraft();
+      await loadTimeSheetAdjustments(monthFilter);
+      onNotify?.(
+        `Correções do Time Sheet salvas na nuvem para ${selectedTimeSheet.mechanicName}.`
+      );
+    } catch (err) {
+      let msg = err instanceof Error ? err.message : 'Erro ao salvar correções do Time Sheet.';
+      try {
+        const parsed = JSON.parse(msg) as { error?: string };
+        if (parsed?.error) msg = parsed.error;
+      } catch {
+        // keep original
+      }
+      setInlineError(`Não foi possível salvar o Time Sheet: ${msg}`);
+    } finally {
+      setSavingTimeSheet(false);
     }
   };
 
@@ -1722,8 +2095,8 @@ export function ReportsAndDashboardView({
             {/* Mode B: Authentic Single-Mechanic TIME SHEET Document */}
             {mechanicFilterKey !== 'TODOS' && selectedTimeSheet && (
               <div className="space-y-4">
-                {/* Multi-Company Breakdown Strip */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs">
+                {/* Multi-Company Breakdown & Editor Toolbar */}
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-lg text-xs">
                   <div className="text-slate-700">
                     <strong className="text-slate-900">Empresas consolidadas:</strong>{' '}
                     {selectedTimeSheet.byCompany.length === 0 ? (
@@ -1738,25 +2111,67 @@ export function ReportsAndDashboardView({
                         )
                         .join(' · ')
                     )}
+                    {loadingTsAdjustments && (
+                      <span className="ml-2 text-[11px] text-slate-500">
+                        · Sincronizando correções...
+                      </span>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setManualDraft((prev) => ({
-                        ...prev,
-                        isoDate: monthFilter ? `${monthFilter}-01` : prev.isoDate,
-                      }));
-                      setShowAddManualModal((v) => !v);
-                    }}
-                    className="self-start sm:self-auto min-h-[36px] px-3 py-1 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 rounded-md flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Adicionar Linha Manual</span>
-                  </button>
+
+                  {canValidate ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setManualDraft((prev) => ({
+                            ...prev,
+                            isoDate: monthFilter ? `${monthFilter}-01` : prev.isoDate,
+                          }));
+                          setShowAddManualModal((v) => !v);
+                        }}
+                        className="min-h-[38px] px-3 py-1 text-xs font-semibold text-slate-800 bg-white border border-slate-300 hover:bg-slate-100 rounded-md flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Adicionar Linha Manual</span>
+                      </button>
+
+                      {pendingTsChangesCount > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={savingTimeSheet}
+                            onClick={discardActiveTimeSheetDraft}
+                            className="min-h-[38px] px-3 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 disabled:opacity-40 rounded-md flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                            <span>Descartar Rascunho</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingTimeSheet}
+                            onClick={() => void handleSaveTimeSheetChanges()}
+                            className="min-h-[38px] px-3.5 py-1 text-xs font-semibold text-white bg-[#0F4C81] hover:bg-[#0c3c66] disabled:opacity-50 rounded-md flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                          >
+                            <Save className="w-3.5 h-3.5" />
+                            <span>
+                              {savingTimeSheet
+                                ? 'Salvando...'
+                                : `Salvar Correções (${pendingTsChangesCount})`}
+                            </span>
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-slate-100 border border-slate-200 text-[11px] font-medium text-slate-700">
+                      <Lock className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Somente leitura (edição restrita a Aprovadores/Admin)</span>
+                    </div>
+                  )}
                 </div>
 
-                {/* Inline Add Manual Row Panel (e.g., Hangar / Extra Non-Flight Day) */}
-                {showAddManualModal && (
+                {/* Inline Add Manual Row Panel (Approver/Admin only) */}
+                {canValidate && showAddManualModal && (
                   <div className="p-3.5 rounded-lg border border-slate-300 bg-slate-50 space-y-3">
                     <div className="text-xs font-semibold text-slate-900">
                       Novo Lançamento Manual (Hangar / Treinamento / Apoio Extra)
@@ -1778,6 +2193,7 @@ export function ReportsAndDashboardView({
                         <input
                           type="text"
                           value={manualDraft.prefix}
+                          maxLength={FIELD_LIMITS.matriculaMax}
                           onChange={(e) =>
                             setManualDraft((p) => ({
                               ...p,
@@ -1793,6 +2209,7 @@ export function ReportsAndDashboardView({
                         <input
                           type="text"
                           value={manualDraft.workOrder}
+                          maxLength={FIELD_LIMITS.tsWorkOrderMax}
                           onChange={(e) =>
                             setManualDraft((p) => ({
                               ...p,
@@ -1808,6 +2225,7 @@ export function ReportsAndDashboardView({
                         <input
                           type="text"
                           value={manualDraft.empresa}
+                          maxLength={FIELD_LIMITS.empresaMax}
                           onChange={(e) =>
                             setManualDraft((p) => ({ ...p, empresa: e.target.value }))
                           }
@@ -1866,7 +2284,18 @@ export function ReportsAndDashboardView({
                     <div className="flex flex-col sm:flex-row gap-2">
                       <input
                         type="text"
+                        value={manualDraft.tasks}
+                        maxLength={FIELD_LIMITS.tsTasksMax}
+                        onChange={(e) =>
+                          setManualDraft((p) => ({ ...p, tasks: e.target.value }))
+                        }
+                        placeholder="Tasks (opcional)"
+                        className="sm:w-48 min-h-[36px] px-2.5 text-xs border border-slate-300 rounded bg-white"
+                      />
+                      <input
+                        type="text"
                         value={manualDraft.remarks}
+                        maxLength={FIELD_LIMITS.tsRemarksMax}
                         onChange={(e) =>
                           setManualDraft((p) => ({ ...p, remarks: e.target.value }))
                         }
@@ -1877,9 +2306,11 @@ export function ReportsAndDashboardView({
                         <button
                           type="button"
                           onClick={() => {
-                            if (!manualDraft.isoDate) return;
+                            if (!manualDraft.isoDate || !activeScopeKey) return;
                             const newRow: MechanicTimeSheetRow = {
-                              rowId: `manual_${Date.now()}`,
+                              rowId: `manual_${Date.now()}_${Math.random()
+                                .toString(36)
+                                .slice(2, 6)}`,
                               isoDate: manualDraft.isoDate,
                               dateFormatted: formatIsoDatePtShort(manualDraft.isoDate),
                               prefix: manualDraft.prefix.trim() || '-',
@@ -1895,12 +2326,9 @@ export function ReportsAndDashboardView({
                               remarks: manualDraft.remarks.trim(),
                               isManual: true,
                             };
-                            setTsManualRowsByMech((prev) => ({
+                            setTsManualAddedByScope((prev) => ({
                               ...prev,
-                              [selectedTimeSheet.mechanicKey]: [
-                                ...(prev[selectedTimeSheet.mechanicKey] || []),
-                                newRow,
-                              ],
+                              [activeScopeKey]: [...(prev[activeScopeKey] || []), newRow],
                             }));
                             setShowAddManualModal(false);
                           }}
@@ -1956,48 +2384,113 @@ export function ReportsAndDashboardView({
                       </div>
                     </div>
                     <div className="grid grid-cols-12">
-                      <div className="col-span-3 sm:col-span-2 px-2 py-1.5 font-bold text-slate-900 border-r border-slate-800 bg-slate-50 text-center">
+                      <div className="col-span-3 sm:col-span-2 px-2 py-1.5 font-bold text-slate-900 border-r border-slate-800 bg-slate-50 text-center flex items-center justify-center">
                         EMPLOYEE
                       </div>
-                      <div className="col-span-3 sm:col-span-2 px-2 py-1.5 font-mono text-slate-900 border-r border-slate-800 text-center">
-                        {selectedTimeSheet.employeeCodeDisplay}
+                      <div className="col-span-3 sm:col-span-2 p-1 font-mono text-slate-900 border-r border-slate-800 text-center flex items-center justify-center">
+                        {canValidate ? (
+                          <input
+                            type="text"
+                            aria-label="Código EMPLOYEE"
+                            maxLength={FIELD_LIMITS.tsEmployeeCodeMax}
+                            value={
+                              activeScopeKey &&
+                              tsMetaEdits[activeScopeKey]?.employeeCodeOverride !== undefined
+                                ? tsMetaEdits[activeScopeKey].employeeCodeOverride
+                                : selectedTimeSheet.employeeCodeDisplay
+                            }
+                            onChange={(e) => {
+                              if (!activeScopeKey) return;
+                              const val = e.target.value.toUpperCase();
+                              setTsMetaEdits((prev) => ({
+                                ...prev,
+                                [activeScopeKey]: {
+                                  ...(prev[activeScopeKey] || {}),
+                                  employeeCodeOverride: val,
+                                },
+                              }));
+                            }}
+                            className="w-full min-h-[28px] px-1.5 text-center font-mono font-semibold text-xs bg-transparent focus:bg-sky-50 rounded outline-none border border-transparent focus:border-sky-300"
+                          />
+                        ) : (
+                          <span>{selectedTimeSheet.employeeCodeDisplay}</span>
+                        )}
                       </div>
-                      <div className="col-span-6 sm:col-span-8 px-3 py-1.5 font-bold text-slate-900">
-                        {selectedTimeSheet.mechanicName}
+                      <div className="col-span-6 sm:col-span-8 p-1 font-bold text-slate-900 flex items-center">
+                        {canValidate ? (
+                          <input
+                            type="text"
+                            aria-label="Nome do Mecânico"
+                            maxLength={FIELD_LIMITS.personNameMax}
+                            value={
+                              activeScopeKey &&
+                              tsMetaEdits[activeScopeKey]?.mechanicNameOverride !== undefined
+                                ? tsMetaEdits[activeScopeKey].mechanicNameOverride
+                                : selectedTimeSheet.mechanicName
+                            }
+                            onChange={(e) => {
+                              if (!activeScopeKey) return;
+                              const val = e.target.value;
+                              setTsMetaEdits((prev) => ({
+                                ...prev,
+                                [activeScopeKey]: {
+                                  ...(prev[activeScopeKey] || {}),
+                                  mechanicNameOverride: val,
+                                },
+                              }));
+                            }}
+                            className="w-full min-h-[28px] px-2 font-bold text-xs text-slate-900 bg-transparent focus:bg-sky-50 rounded outline-none border border-transparent focus:border-sky-300"
+                          />
+                        ) : (
+                          <span className="px-2">{selectedTimeSheet.mechanicName}</span>
+                        )}
                       </div>
                     </div>
                   </div>
 
-                  {/* 9-Column Time Sheet Table */}
-                  <table className="w-full border-collapse text-xs min-w-[820px]">
+                  {/* 9-Column Time Sheet Table (+ Actions column for Approver/Admin) */}
+                  <table className="w-full border-collapse text-xs min-w-[920px]">
                     <thead>
                       <tr className="border-b-2 border-slate-800 bg-slate-50 text-[11px] font-bold text-slate-900 text-center">
-                        <th className="py-2 px-2 border-r border-slate-800 w-[72px]">DATE</th>
-                        <th className="py-2 px-2 border-r border-slate-800 w-[86px]">PREFIX</th>
-                        <th className="py-2 px-2 border-r border-slate-800 w-[108px]">WORK ORDER</th>
-                        <th className="py-2 px-2 border-r border-slate-800 w-[72px]">START TIME</th>
-                        <th className="py-2 px-2 border-r border-slate-800 w-[72px]">END TIME</th>
-                        <th className="py-2 px-2 border-r border-slate-800 w-[78px]">TRANSIT</th>
-                        <th className="py-2 px-2 border-r border-slate-800 w-[92px]">OVERTIME HE</th>
-                        <th className="py-2 px-2 border-r border-slate-800 w-[84px]">TASKS</th>
+                        <th className="py-2 px-1.5 border-r border-slate-800 w-[114px]">DATE</th>
+                        <th className="py-2 px-1.5 border-r border-slate-800 w-[92px]">PREFIX</th>
+                        <th className="py-2 px-1.5 border-r border-slate-800 w-[110px]">
+                          WORK ORDER
+                        </th>
+                        <th className="py-2 px-1.5 border-r border-slate-800 w-[86px]">
+                          START TIME
+                        </th>
+                        <th className="py-2 px-1.5 border-r border-slate-800 w-[86px]">
+                          END TIME
+                        </th>
+                        <th className="py-2 px-1.5 border-r border-slate-800 w-[76px]">TRANSIT</th>
+                        <th className="py-2 px-1.5 border-r border-slate-800 w-[86px]">
+                          OVERTIME HE
+                        </th>
+                        <th className="py-2 px-1.5 border-r border-slate-800 w-[86px]">TASKS</th>
                         <th className="py-2 px-2 text-left">REMARKS (Empresa · Serviço)</th>
+                        {canValidate && (
+                          <th className="py-2 px-1.5 border-l border-slate-800 w-[44px]">AÇÕES</th>
+                        )}
                       </tr>
                     </thead>
                     <tbody>
                       {selectedTimeSheet.rows.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={9}
+                            colSpan={canValidate ? 10 : 9}
                             className="py-8 px-4 text-center text-xs text-slate-500 border-b border-slate-800"
                           >
                             Nenhum registro para {selectedTimeSheet.mechanicName} no mês{' '}
-                            {selectedTimeSheet.moYearLabel}. Use &ldquo;Adicionar Linha Manual&rdquo; ou
-                            selecione outro período.
+                            {selectedTimeSheet.moYearLabel}.
+                            {canValidate
+                              ? ' Use "Adicionar Linha Manual" ou selecione outro período.'
+                              : ''}
                           </td>
                         </tr>
                       ) : (
                         selectedTimeSheet.rows.map((row) => {
-                          const editKey = `${selectedTimeSheet.mechanicKey}::${row.rowId}`;
+                          const editKey = `${activeScopeKey}::${row.rowId}`;
                           const edit = tsRowEdits[editKey];
                           const otStr =
                             edit?.overtimeText !== undefined
@@ -2011,80 +2504,212 @@ export function ReportsAndDashboardView({
                               key={row.rowId}
                               className="border-b border-slate-800 hover:bg-slate-50/70 text-slate-900"
                             >
-                              <td className="py-1.5 px-2 border-r border-slate-800 text-center font-mono tabular-nums whitespace-nowrap">
-                                {row.dateFormatted}
+                              {/* DATE */}
+                              <td className="p-1 border-r border-slate-800 text-center font-mono tabular-nums whitespace-nowrap">
+                                {canValidate ? (
+                                  <input
+                                    type="date"
+                                    aria-label="Data"
+                                    value={row.isoDate}
+                                    onChange={(e) =>
+                                      setTsRowEdits((prev) => ({
+                                        ...prev,
+                                        [editKey]: {
+                                          ...(prev[editKey] || {}),
+                                          isoDate: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                    className="w-full min-h-[30px] px-1 text-center font-mono tabular-nums text-[11px] bg-transparent focus:bg-sky-50 rounded outline-none"
+                                  />
+                                ) : (
+                                  <span>{row.dateFormatted}</span>
+                                )}
                               </td>
-                              <td className="py-1.5 px-2 border-r border-slate-800 text-center font-mono font-bold whitespace-nowrap">
-                                {row.prefix}
+
+                              {/* PREFIX */}
+                              <td className="p-1 border-r border-slate-800 text-center font-mono font-bold whitespace-nowrap">
+                                {canValidate ? (
+                                  <input
+                                    type="text"
+                                    aria-label="Prefixo"
+                                    maxLength={FIELD_LIMITS.matriculaMax}
+                                    value={edit?.prefix !== undefined ? edit.prefix : row.prefix}
+                                    onChange={(e) =>
+                                      setTsRowEdits((prev) => ({
+                                        ...prev,
+                                        [editKey]: {
+                                          ...(prev[editKey] || {}),
+                                          prefix: e.target.value.toUpperCase(),
+                                        },
+                                      }))
+                                    }
+                                    className="w-full min-h-[30px] px-1 text-center font-mono font-bold uppercase text-xs bg-transparent focus:bg-sky-50 rounded outline-none"
+                                  />
+                                ) : (
+                                  <span>{row.prefix}</span>
+                                )}
                               </td>
-                              <td className="py-1.5 px-2 border-r border-slate-800 text-center font-mono font-semibold whitespace-nowrap">
-                                {row.workOrder}
+
+                              {/* WORK ORDER */}
+                              <td className="p-1 border-r border-slate-800 text-center font-mono font-semibold whitespace-nowrap">
+                                {canValidate ? (
+                                  <input
+                                    type="text"
+                                    aria-label="Work Order"
+                                    maxLength={FIELD_LIMITS.tsWorkOrderMax}
+                                    value={
+                                      edit?.workOrder !== undefined ? edit.workOrder : row.workOrder
+                                    }
+                                    onChange={(e) =>
+                                      setTsRowEdits((prev) => ({
+                                        ...prev,
+                                        [editKey]: {
+                                          ...(prev[editKey] || {}),
+                                          workOrder: e.target.value.toUpperCase(),
+                                        },
+                                      }))
+                                    }
+                                    className="w-full min-h-[30px] px-1 text-center font-mono font-semibold uppercase text-xs bg-transparent focus:bg-sky-50 rounded outline-none"
+                                  />
+                                ) : (
+                                  <span>{row.workOrder}</span>
+                                )}
                               </td>
-                              <td className="py-1.5 px-2 border-r border-slate-800 text-center font-mono tabular-nums whitespace-nowrap">
-                                {row.startTime}
+
+                              {/* START TIME */}
+                              <td className="p-1 border-r border-slate-800 text-center font-mono tabular-nums whitespace-nowrap">
+                                {canValidate ? (
+                                  <input
+                                    type="time"
+                                    aria-label="Start Time"
+                                    value={
+                                      edit?.startTime !== undefined ? edit.startTime : row.startTime
+                                    }
+                                    onChange={(e) =>
+                                      setTsRowEdits((prev) => ({
+                                        ...prev,
+                                        [editKey]: {
+                                          ...(prev[editKey] || {}),
+                                          startTime: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                    className="w-full min-h-[30px] px-0.5 text-center font-mono tabular-nums text-[11px] bg-transparent focus:bg-sky-50 rounded outline-none"
+                                  />
+                                ) : (
+                                  <span>{row.startTime}</span>
+                                )}
                               </td>
-                              <td className="py-1.5 px-2 border-r border-slate-800 text-center font-mono tabular-nums whitespace-nowrap">
-                                {row.endTime}
+
+                              {/* END TIME */}
+                              <td className="p-1 border-r border-slate-800 text-center font-mono tabular-nums whitespace-nowrap">
+                                {canValidate ? (
+                                  <input
+                                    type="time"
+                                    aria-label="End Time"
+                                    value={edit?.endTime !== undefined ? edit.endTime : row.endTime}
+                                    onChange={(e) =>
+                                      setTsRowEdits((prev) => ({
+                                        ...prev,
+                                        [editKey]: {
+                                          ...(prev[editKey] || {}),
+                                          endTime: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                    className="w-full min-h-[30px] px-0.5 text-center font-mono tabular-nums text-[11px] bg-transparent focus:bg-sky-50 rounded outline-none"
+                                  />
+                                ) : (
+                                  <span>{row.endTime}</span>
+                                )}
                               </td>
+
+                              {/* TRANSIT */}
                               <td
                                 className={`p-0 border-r border-slate-800 text-center ${
                                   row.isTransit ? 'bg-[#FFF500]' : 'bg-white'
                                 }`}
                               >
-                                <button
-                                  type="button"
-                                  title="Clique para alternar marcação TRANSIT"
-                                  onClick={() =>
-                                    setTsRowEdits((prev) => ({
-                                      ...prev,
-                                      [editKey]: {
-                                        ...(prev[editKey] || {}),
-                                        isTransit: !row.isTransit,
-                                      },
-                                    }))
-                                  }
-                                  className="w-full min-h-[34px] px-1 text-[10px] font-bold tracking-wide text-slate-900 cursor-pointer"
-                                >
-                                  {row.isTransit ? 'TRANSIT' : '—'}
-                                </button>
+                                {canValidate ? (
+                                  <button
+                                    type="button"
+                                    title="Clique para alternar marcação TRANSIT"
+                                    onClick={() =>
+                                      setTsRowEdits((prev) => ({
+                                        ...prev,
+                                        [editKey]: {
+                                          ...(prev[editKey] || {}),
+                                          isTransit: !row.isTransit,
+                                        },
+                                      }))
+                                    }
+                                    className="w-full min-h-[34px] px-1 text-[10px] font-bold tracking-wide text-slate-900 cursor-pointer"
+                                  >
+                                    {row.isTransit ? 'TRANSIT' : '—'}
+                                  </button>
+                                ) : (
+                                  <div className="min-h-[34px] px-1 flex items-center justify-center text-[10px] font-bold tracking-wide text-slate-900">
+                                    {row.isTransit ? 'TRANSIT' : '—'}
+                                  </div>
+                                )}
                               </td>
+
+                              {/* OVERTIME HE */}
                               <td className="p-1 border-r border-slate-800 text-center">
-                                <input
-                                  type="text"
-                                  value={otStr}
-                                  placeholder="00:00"
-                                  onChange={(e) =>
-                                    setTsRowEdits((prev) => ({
-                                      ...prev,
-                                      [editKey]: {
-                                        ...(prev[editKey] || {}),
-                                        overtimeText: e.target.value,
-                                      },
-                                    }))
-                                  }
-                                  className="w-full min-h-[30px] px-1 text-center font-mono tabular-nums text-xs bg-transparent focus:bg-sky-50 rounded outline-none"
-                                />
-                              </td>
-                              <td className="p-1 border-r border-slate-800 text-center">
-                                <input
-                                  type="text"
-                                  value={edit?.tasks !== undefined ? edit.tasks : row.tasks}
-                                  onChange={(e) =>
-                                    setTsRowEdits((prev) => ({
-                                      ...prev,
-                                      [editKey]: {
-                                        ...(prev[editKey] || {}),
-                                        tasks: e.target.value,
-                                      },
-                                    }))
-                                  }
-                                  className="w-full min-h-[30px] px-1 text-center text-xs bg-transparent focus:bg-sky-50 rounded outline-none"
-                                />
-                              </td>
-                              <td className="p-1 text-left">
-                                <div className="flex items-center gap-1">
+                                {canValidate ? (
                                   <input
                                     type="text"
+                                    aria-label="Overtime HE"
+                                    value={otStr}
+                                    placeholder="00:00"
+                                    onChange={(e) =>
+                                      setTsRowEdits((prev) => ({
+                                        ...prev,
+                                        [editKey]: {
+                                          ...(prev[editKey] || {}),
+                                          overtimeText: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                    className="w-full min-h-[30px] px-1 text-center font-mono tabular-nums text-xs bg-transparent focus:bg-sky-50 rounded outline-none"
+                                  />
+                                ) : (
+                                  <span className="font-mono tabular-nums">{otStr || '—'}</span>
+                                )}
+                              </td>
+
+                              {/* TASKS */}
+                              <td className="p-1 border-r border-slate-800 text-center">
+                                {canValidate ? (
+                                  <input
+                                    type="text"
+                                    aria-label="Tasks"
+                                    maxLength={FIELD_LIMITS.tsTasksMax}
+                                    value={edit?.tasks !== undefined ? edit.tasks : row.tasks}
+                                    onChange={(e) =>
+                                      setTsRowEdits((prev) => ({
+                                        ...prev,
+                                        [editKey]: {
+                                          ...(prev[editKey] || {}),
+                                          tasks: e.target.value,
+                                        },
+                                      }))
+                                    }
+                                    className="w-full min-h-[30px] px-1 text-center text-xs bg-transparent focus:bg-sky-50 rounded outline-none"
+                                  />
+                                ) : (
+                                  <span>{row.tasks}</span>
+                                )}
+                              </td>
+
+                              {/* REMARKS */}
+                              <td className="p-1 text-left">
+                                {canValidate ? (
+                                  <input
+                                    type="text"
+                                    aria-label="Remarks"
+                                    maxLength={FIELD_LIMITS.tsRemarksMax}
                                     value={edit?.remarks !== undefined ? edit.remarks : row.remarks}
                                     onChange={(e) =>
                                       setTsRowEdits((prev) => ({
@@ -2095,27 +2720,58 @@ export function ReportsAndDashboardView({
                                         },
                                       }))
                                     }
-                                    className="flex-1 min-h-[30px] px-1.5 text-xs bg-transparent focus:bg-sky-50 rounded outline-none"
+                                    className="w-full min-h-[30px] px-1.5 text-xs bg-transparent focus:bg-sky-50 rounded outline-none"
                                   />
-                                  {row.isManual && (
-                                    <button
-                                      type="button"
-                                      title="Remover linha manual"
-                                      onClick={() =>
-                                        setTsManualRowsByMech((prev) => ({
-                                          ...prev,
-                                          [selectedTimeSheet.mechanicKey]: (
-                                            prev[selectedTimeSheet.mechanicKey] || []
-                                          ).filter((r) => r.rowId !== row.rowId),
-                                        }))
-                                      }
-                                      className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer shrink-0"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
-                                </div>
+                                ) : (
+                                  <span className="px-1.5">{row.remarks}</span>
+                                )}
                               </td>
+
+                              {/* ACTIONS (Approver/Admin only) */}
+                              {canValidate && (
+                                <td className="p-1 border-l border-slate-800 text-center">
+                                  <button
+                                    type="button"
+                                    title={
+                                      row.isManual
+                                        ? 'Remover linha manual'
+                                        : 'Ocultar / remover linha desta folha'
+                                    }
+                                    onClick={() => {
+                                      if (!activeScopeKey) return;
+                                      if (row.isManual) {
+                                        const isInDraft = (
+                                          tsManualAddedByScope[activeScopeKey] || []
+                                        ).some((m) => m.rowId === row.rowId);
+                                        if (isInDraft) {
+                                          setTsManualAddedByScope((prev) => ({
+                                            ...prev,
+                                            [activeScopeKey]: (prev[activeScopeKey] || []).filter(
+                                              (m) => m.rowId !== row.rowId
+                                            ),
+                                          }));
+                                        } else {
+                                          setTsManualDeletedByScope((prev) => ({
+                                            ...prev,
+                                            [activeScopeKey]: {
+                                              ...(prev[activeScopeKey] || {}),
+                                              [row.rowId]: true,
+                                            },
+                                          }));
+                                        }
+                                      } else {
+                                        setTsHiddenOverrides((prev) => ({
+                                          ...prev,
+                                          [editKey]: true,
+                                        }));
+                                      }
+                                    }}
+                                    className="min-h-[30px] min-w-[30px] inline-flex items-center justify-center text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </td>
+                              )}
                             </tr>
                           );
                         })
@@ -2125,7 +2781,7 @@ export function ReportsAndDashboardView({
 
                   {/* Footer Summary & Approved Sign-Off */}
                   <div className="p-4 flex flex-col sm:flex-row sm:items-end justify-between gap-4 bg-white">
-                    <div className="space-y-1">
+                    <div className="space-y-1.5">
                       <table className="border-collapse border-2 border-slate-800 text-xs">
                         <tbody>
                           <tr className="border-b border-slate-800">
@@ -2133,20 +2789,32 @@ export function ReportsAndDashboardView({
                               ATTENDANCE
                             </td>
                             <td className="px-2 py-1 text-center font-mono font-bold text-slate-900">
-                              <input
-                                type="number"
-                                min={0}
-                                value={selectedTimeSheet.attendanceCount}
-                                onChange={(e) => {
-                                  const val = Number(e.target.value);
-                                  const attKey = `${selectedTimeSheet.mechanicKey}::${monthFilter}`;
-                                  setTsAttendanceOverrides((prev) => ({
-                                    ...prev,
-                                    [attKey]: Number.isNaN(val) ? 0 : Math.max(0, val),
-                                  }));
-                                }}
-                                className="w-14 text-center font-mono font-bold tabular-nums border border-slate-300 rounded px-1 py-0.5"
-                              />
+                              {canValidate ? (
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={366}
+                                  value={selectedTimeSheet.attendanceCount}
+                                  onChange={(e) => {
+                                    if (!activeScopeKey) return;
+                                    const val = Number(e.target.value);
+                                    setTsMetaEdits((prev) => ({
+                                      ...prev,
+                                      [activeScopeKey]: {
+                                        ...(prev[activeScopeKey] || {}),
+                                        attendanceOverride: Number.isNaN(val)
+                                          ? 0
+                                          : Math.max(0, Math.min(366, val)),
+                                      },
+                                    }));
+                                  }}
+                                  className="w-16 text-center font-mono font-bold tabular-nums border border-slate-300 rounded px-1 py-0.5"
+                                />
+                              ) : (
+                                <span className="font-mono font-bold tabular-nums px-2">
+                                  {selectedTimeSheet.attendanceCount}
+                                </span>
+                              )}
                             </td>
                           </tr>
                           <tr>
@@ -2159,20 +2827,26 @@ export function ReportsAndDashboardView({
                           </tr>
                         </tbody>
                       </table>
-                      <div className="flex items-center gap-2 text-[11px] text-slate-500 tabular-nums">
+
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 tabular-nums">
                         <span>
                           Dias distintos: {selectedTimeSheet.distinctDatesCount} · Atendimentos:{' '}
                           {selectedTimeSheet.rows.length}
                         </span>
-                        {tsAttendanceOverrides[`${selectedTimeSheet.mechanicKey}::${monthFilter}`] !==
-                          undefined &&
-                          tsAttendanceOverrides[`${selectedTimeSheet.mechanicKey}::${monthFilter}`] !==
-                            null && (
+                        {canValidate &&
+                          typeof selectedTimeSheet.attendanceOverride === 'number' &&
+                          selectedTimeSheet.attendanceOverride >= 0 && (
                             <button
                               type="button"
                               onClick={() => {
-                                const attKey = `${selectedTimeSheet.mechanicKey}::${monthFilter}`;
-                                setTsAttendanceOverrides((prev) => ({ ...prev, [attKey]: null }));
+                                if (!activeScopeKey) return;
+                                setTsMetaEdits((prev) => ({
+                                  ...prev,
+                                  [activeScopeKey]: {
+                                    ...(prev[activeScopeKey] || {}),
+                                    attendanceOverride: null,
+                                  },
+                                }));
                               }}
                               className="inline-flex items-center gap-1 text-[#0F4C81] hover:underline cursor-pointer"
                             >
@@ -2180,6 +2854,14 @@ export function ReportsAndDashboardView({
                               <span>Restaurar dias</span>
                             </button>
                           )}
+                        {selectedTimeSheet.lastCorrectedByName && (
+                          <span className="text-slate-600">
+                            · Última correção por:{' '}
+                            <strong className="text-slate-800">
+                              {selectedTimeSheet.lastCorrectedByName}
+                            </strong>
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -2190,6 +2872,55 @@ export function ReportsAndDashboardView({
                     </div>
                   </div>
                 </div>
+
+                {/* Hidden / Omitted Rows Restore Tray (Approver/Admin only) */}
+                {canValidate && selectedTimeSheet.hiddenRows.length > 0 && (
+                  <div className="border border-amber-200 bg-amber-50/70 rounded-lg p-3 text-xs space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-amber-950">
+                        {selectedTimeSheet.hiddenRows.length} linha(s) removida(s) desta folha de
+                        pagamento
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowHiddenRowsPanel((v) => !v)}
+                        className="text-xs font-semibold text-[#0F4C81] hover:underline cursor-pointer"
+                      >
+                        {showHiddenRowsPanel ? 'Ocultar lista' : 'Ver / Restaurar linhas'}
+                      </button>
+                    </div>
+                    {showHiddenRowsPanel && (
+                      <div className="space-y-1.5 pt-1 border-t border-amber-200">
+                        {selectedTimeSheet.hiddenRows.map((hRow) => (
+                          <div
+                            key={hRow.rowId}
+                            className="flex flex-wrap items-center justify-between gap-2 bg-white px-2.5 py-1.5 rounded border border-amber-200"
+                          >
+                            <span className="font-mono text-[11px] text-slate-800">
+                              {hRow.dateFormatted} · {hRow.prefix} · {hRow.startTime}–{hRow.endTime}{' '}
+                              · HE {formatMinutesToHHMM(hRow.overtimeMinutes)}
+                              {hRow.remarks ? ` · ${hRow.remarks}` : ''}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!activeScopeKey) return;
+                                setTsHiddenOverrides((prev) => ({
+                                  ...prev,
+                                  [`${activeScopeKey}::${hRow.rowId}`]: false,
+                                }));
+                              }}
+                              className="inline-flex items-center gap-1 text-xs font-semibold text-[#0F4C81] hover:underline cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              <span>Restaurar</span>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

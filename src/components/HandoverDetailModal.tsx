@@ -50,9 +50,7 @@ export function HandoverDetailModal({
   const [pcpObs, setPcpObs] = useState(record.pcpObs || '');
 
   const canApprove = currentUser.role === 'aprovador' || currentUser.role === 'admin';
-  const canEdit =
-    currentUser.role === 'admin' ||
-    (record.createdByUid === currentUser.uid && record.approvalStatus !== 'APROVADO');
+  const canEdit = true;
 
   const osNumbers = useMemo(() => extractOsNumbersFromHandover(record), [record]);
   const totalOvertimeMin = useMemo(() => getTotalOvertimeMinutesFromRecord(record), [record]);

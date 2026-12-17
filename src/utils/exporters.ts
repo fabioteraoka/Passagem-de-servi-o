@@ -2,7 +2,13 @@ import ExcelJS from 'exceljs';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { SERVICE_STAGE_LABELS } from '../data/catalogDefaults';
-import { BillableStatus, CompanyItem, HandoverRecord, MechanicItem } from '../types/handover';
+import {
+  BillableStatus,
+  CompanyItem,
+  HandoverRecord,
+  MechanicItem,
+  TimeSheetAdjustment,
+} from '../types/handover';
 import {
   CompanyBrandProfile,
   CompanyReportLayoutKey,
@@ -161,8 +167,13 @@ export interface MechanicTimeSheetDocument {
   monthFilter: string;
   moYearLabel: string;
   rows: MechanicTimeSheetRow[];
+  hiddenRows: MechanicTimeSheetRow[];
   distinctDatesCount: number;
   attendanceCount: number;
+  attendanceOverride?: number | null;
+  employeeCodeOverride?: string;
+  mechanicNameOverride?: string;
+  lastCorrectedByName?: string;
   totalOvertimeMinutes: number;
   totalRegularMinutes: number;
   companiesServed: string[];
@@ -2211,7 +2222,8 @@ function buildCompactTimeSheetRemark(r: HandoverRecord, includeCompanyTag: boole
 export function listMechanicTimeSheetOptions(
   records: HandoverRecord[],
   mechanicsCatalog: MechanicItem[],
-  monthFilter?: string
+  monthFilter?: string,
+  adjustments?: TimeSheetAdjustment[]
 ): Array<{ key: string; codImp: string; name: string; label: string; companies: string[] }> {
   const map = new Map<
     string,
@@ -2248,6 +2260,26 @@ export function listMechanicTimeSheetOptions(
     });
   }
 
+  if (adjustments && adjustments.length > 0) {
+    const targetMonth = (monthFilter || '').trim() || 'ALL';
+    for (const adj of adjustments) {
+      if (adj.monthFilter !== targetMonth) continue;
+      if (!map.has(adj.mechanicKey)) {
+        const [rawCode, rawName] = adj.mechanicKey.split('::');
+        const entry = {
+          key: adj.mechanicKey,
+          codImp: (rawCode || '-').trim(),
+          name: (adj.mechanicNameOverride || rawName || 'Mecânico').trim(),
+          companies: new Set<string>(),
+        };
+        if (adj.empresa) entry.companies.add(adj.empresa);
+        map.set(adj.mechanicKey, entry);
+      } else if (adj.empresa && adj.kind !== 'HIDDEN_ROW' && adj.kind !== 'SHEET_META') {
+        map.get(adj.mechanicKey)?.companies.add(adj.empresa);
+      }
+    }
+  }
+
   return Array.from(map.values())
     .map((entry) => ({
       key: entry.key,
@@ -2263,9 +2295,15 @@ export function buildMechanicTimeSheet(
   records: HandoverRecord[],
   mechanicsCatalog: MechanicItem[],
   mechanicKey: string,
-  monthFilter: string
+  monthFilter: string,
+  adjustments?: TimeSheetAdjustment[]
 ): MechanicTimeSheetDocument {
-  const catalogOptions = listMechanicTimeSheetOptions(records, mechanicsCatalog, monthFilter);
+  const catalogOptions = listMechanicTimeSheetOptions(
+    records,
+    mechanicsCatalog,
+    monthFilter,
+    adjustments
+  );
   const meta = catalogOptions.find((m) => m.key === mechanicKey);
   const [fallbackCode, fallbackName] = mechanicKey.split('::');
   const codImp = meta?.codImp || fallbackCode || '-';
@@ -2312,7 +2350,7 @@ export function buildMechanicTimeSheet(
   });
 
   const isMultiCompany = companiesSet.size > 1;
-  const rows: MechanicTimeSheetRow[] = matchingEntries.map(({ record: r, mechOtMinutes }) => {
+  const baseRows: MechanicTimeSheetRow[] = matchingEntries.map(({ record: r, mechOtMinutes }) => {
     const rawWo = extractOsNumbersFromHandover(r);
     const workOrder = rawWo === 'N/A' ? '' : rawWo;
     const isTransit = /transit/i.test(r.tipoCheck || '');
@@ -2335,12 +2373,116 @@ export function buildMechanicTimeSheet(
     };
   });
 
+  const targetMonth = (monthFilter || '').trim() || 'ALL';
+  const mechAdjustments = (adjustments || []).filter(
+    (a) => a.mechanicKey === mechanicKey && a.monthFilter === targetMonth
+  );
+
+  if (mechAdjustments.length === 0) {
+    return finalizeMechanicTimeSheetDocument({
+      mechanicKey,
+      codImp,
+      mechanicName,
+      monthFilter,
+      rows: baseRows,
+    });
+  }
+
+  let attendanceOverride: number | null | undefined = undefined;
+  let employeeCodeOverride = '';
+  let mechanicNameOverride = '';
+  let lastCorrectedByName = '';
+
+  const adjByRowId = new Map<string, TimeSheetAdjustment>();
+  const manualRows: MechanicTimeSheetRow[] = [];
+
+  for (const adj of mechAdjustments) {
+    if (adj.updatedByName) {
+      lastCorrectedByName = adj.updatedByName;
+    }
+    if (adj.kind === 'SHEET_META') {
+      if (adj.attendanceOverride >= 0) {
+        attendanceOverride = adj.attendanceOverride;
+      }
+      if (adj.employeeCodeOverride) {
+        employeeCodeOverride = adj.employeeCodeOverride;
+      }
+      if (adj.mechanicNameOverride) {
+        mechanicNameOverride = adj.mechanicNameOverride;
+      }
+    } else if (adj.kind === 'MANUAL_ROW') {
+      manualRows.push({
+        rowId: adj.rowId,
+        isoDate: adj.isoDate,
+        dateFormatted: formatIsoDatePtShort(adj.isoDate),
+        prefix: adj.prefix || '-',
+        workOrder: adj.workOrder || '',
+        empresa: adj.empresa || 'Manual / Extra',
+        base: adj.base || '-',
+        startTime: adj.startTime || '',
+        endTime: adj.endTime || '',
+        isTransit: Boolean(adj.isTransit),
+        overtimeMinutes: Math.max(0, Number(adj.overtimeMinutes) || 0),
+        regularMinutes: Math.max(0, Number(adj.regularMinutes) || 0),
+        tasks: adj.tasks || '',
+        remarks: adj.remarks || '',
+        isManual: true,
+      });
+    } else {
+      adjByRowId.set(adj.rowId, adj);
+    }
+  }
+
+  const visibleRows: MechanicTimeSheetRow[] = [];
+  const hiddenRows: MechanicTimeSheetRow[] = [];
+
+  for (const row of baseRows) {
+    const adj = adjByRowId.get(row.rowId);
+    if (!adj) {
+      visibleRows.push(row);
+      continue;
+    }
+    if (adj.kind === 'HIDDEN_ROW') {
+      hiddenRows.push(row);
+      continue;
+    }
+    const nextIso = adj.isoDate || row.isoDate;
+    visibleRows.push({
+      ...row,
+      isoDate: nextIso,
+      dateFormatted: formatIsoDatePtShort(nextIso),
+      prefix: adj.prefix || row.prefix,
+      workOrder: adj.workOrder,
+      empresa: adj.empresa || row.empresa,
+      base: adj.base || row.base,
+      startTime: adj.startTime,
+      endTime: adj.endTime,
+      isTransit: Boolean(adj.isTransit),
+      overtimeMinutes: Math.max(0, Number(adj.overtimeMinutes) || 0),
+      regularMinutes:
+        adj.regularMinutes >= 0 ? Number(adj.regularMinutes) : row.regularMinutes,
+      tasks: adj.tasks,
+      remarks: adj.remarks,
+    });
+  }
+
+  const combinedRows = [...visibleRows, ...manualRows].sort((a, b) => {
+    const dCmp = a.isoDate.localeCompare(b.isoDate);
+    if (dCmp !== 0) return dCmp;
+    return a.startTime.localeCompare(b.startTime);
+  });
+
   return finalizeMechanicTimeSheetDocument({
     mechanicKey,
     codImp,
     mechanicName,
     monthFilter,
-    rows,
+    rows: combinedRows,
+    hiddenRows,
+    attendanceOverride,
+    employeeCodeOverride,
+    mechanicNameOverride,
+    lastCorrectedByName: lastCorrectedByName || undefined,
   });
 }
 
@@ -2350,9 +2492,24 @@ export function finalizeMechanicTimeSheetDocument(params: {
   mechanicName: string;
   monthFilter: string;
   rows: MechanicTimeSheetRow[];
+  hiddenRows?: MechanicTimeSheetRow[];
   attendanceOverride?: number | null;
+  employeeCodeOverride?: string;
+  mechanicNameOverride?: string;
+  lastCorrectedByName?: string;
 }): MechanicTimeSheetDocument {
-  const { mechanicKey, codImp, mechanicName, monthFilter, rows, attendanceOverride } = params;
+  const {
+    mechanicKey,
+    codImp,
+    mechanicName,
+    monthFilter,
+    rows,
+    hiddenRows,
+    attendanceOverride,
+    employeeCodeOverride,
+    mechanicNameOverride,
+    lastCorrectedByName,
+  } = params;
   const distinctDates = new Set(rows.map((r) => r.isoDate).filter(Boolean));
   const byCompanyMap = new Map<string, MechanicTimeSheetCompanyBreakdown>();
   let totalOvertimeMinutes = 0;
@@ -2384,16 +2541,26 @@ export function finalizeMechanicTimeSheetDocument(params: {
       ? Math.max(0, Math.round(attendanceOverride))
       : distinctDatesCount;
 
+  const cleanEmpOverride = (employeeCodeOverride || '').trim();
+  const cleanNameOverride = (mechanicNameOverride || '').trim();
+  const effectiveDisplayCode = cleanEmpOverride || formatEmployeeCodeDisplay(codImp);
+  const effectiveMechanicName = cleanNameOverride || mechanicName;
+
   return {
     mechanicKey,
-    codImp,
-    employeeCodeDisplay: formatEmployeeCodeDisplay(codImp),
-    mechanicName,
+    codImp: cleanEmpOverride || codImp,
+    employeeCodeDisplay: effectiveDisplayCode,
+    mechanicName: effectiveMechanicName,
     monthFilter,
     moYearLabel: formatMonthYearShortPt(monthFilter, rows[0]?.isoDate),
     rows,
+    hiddenRows: hiddenRows || [],
     distinctDatesCount,
     attendanceCount,
+    attendanceOverride,
+    employeeCodeOverride: cleanEmpOverride,
+    mechanicNameOverride: cleanNameOverride,
+    lastCorrectedByName,
     totalOvertimeMinutes,
     totalRegularMinutes,
     companiesServed: byCompany.map((c) => c.empresa),
@@ -2404,12 +2571,24 @@ export function finalizeMechanicTimeSheetDocument(params: {
 export function buildAllMechanicTimeSheets(
   records: HandoverRecord[],
   mechanicsCatalog: MechanicItem[],
-  monthFilter: string
+  monthFilter: string,
+  adjustments?: TimeSheetAdjustment[]
 ): MechanicTimeSheetDocument[] {
-  const options = listMechanicTimeSheetOptions(records, mechanicsCatalog, monthFilter);
+  const options = listMechanicTimeSheetOptions(
+    records,
+    mechanicsCatalog,
+    monthFilter,
+    adjustments
+  );
   const docs: MechanicTimeSheetDocument[] = [];
   for (const opt of options) {
-    const doc = buildMechanicTimeSheet(records, mechanicsCatalog, opt.key, monthFilter);
+    const doc = buildMechanicTimeSheet(
+      records,
+      mechanicsCatalog,
+      opt.key,
+      monthFilter,
+      adjustments
+    );
     if (doc.rows.length > 0) {
       docs.push(doc);
     }
