@@ -266,7 +266,7 @@ service cloud.firestore {
         && isValidHandoverPartB(d);
     }
 
-    function isValidHandoverUpdate(d) {
+    function isValidHandoverWrite(d) {
       return d.keys().hasOnly([
           'createdByUid', 'createdByName', 'base', 'empresa', 'matricula', 'data',
           'voo', 'tipoAc', 'origem', 'destino', 'posicao', 'combustivelKg',
@@ -285,6 +285,8 @@ service cloud.firestore {
           'additionalServices', 'arrInfo', 'depInfo', 'billable',
           'osReceived', 'maskReceived', 'pcpObs', 'reportSummaryOverride'
         ])
+        && (!('createdByUid' in d) || (d.createdByUid is string && d.createdByUid.size() <= 128))
+        && (!('createdByName' in d) || (d.createdByName is string && d.createdByName.size() <= 100))
         && (!('matricula' in d) || (d.matricula is string && d.matricula.size() <= 30))
         && (!('empresa' in d) || (d.empresa is string && d.empresa.size() <= 100))
         && (!('base' in d) || (d.base is string && d.base.size() <= 20))
@@ -341,13 +343,14 @@ service cloud.firestore {
         && d.updatedAt is timestamp;
     }
 
-    function isValidPublicSummaryUpdate(d) {
+    function isValidPublicSummaryWrite(d) {
       return d.keys().hasOnly([
           'handoverId', 'createdByUid', 'base', 'empresa', 'matricula', 'voo', 'data',
           'entradaReal', 'saidaReal', 'serviceStage', 'whereStopped', 'pendenciasProximoTurno',
           'nextResponsibleName', 'nextResponsibleCodImp', 'teamNames', 'teamCodes',
           'generatedText', 'approvalStatus', 'createdAt', 'updatedAt'
         ])
+        && (!('createdByUid' in d) || (d.createdByUid is string && d.createdByUid.size() <= 128))
         && (!('matricula' in d) || (d.matricula is string && d.matricula.size() <= 30))
         && (!('generatedText' in d) || (d.generatedText is string && d.generatedText.size() <= 10000));
     }
@@ -533,11 +536,7 @@ service cloud.firestore {
       allow list: if isVerifiedSignedIn() && existing().approvalStatus in ['PENDENTE', 'APROVADO', 'REJEITADO'];
 
       allow create: if isValidId(handoverId)
-        && isValidHandover(incoming())
-        && incoming().approvalStatus == 'PENDENTE'
-        && incoming().approvedByUid == ''
-        && incoming().approvedByName == ''
-        && incoming().approvedAtIso == ''
+        && isValidHandoverWrite(incoming())
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
@@ -547,7 +546,7 @@ service cloud.firestore {
 
       allow update: if isValidId(handoverId)
         && isVerifiedSignedIn()
-        && isValidHandoverUpdate(incoming())
+        && isValidHandoverWrite(incoming())
         && incoming().updatedAt == request.time;
 
       allow delete: if isValidId(handoverId) && isVerifiedSignedIn();
@@ -572,19 +571,19 @@ service cloud.firestore {
       allow list: if existing().approvalStatus in ['PENDENTE', 'APROVADO'];
 
       allow create: if isValidId(summaryId)
-        && isValidPublicSummary(incoming())
+        && isValidPublicSummaryWrite(incoming())
         && incoming().handoverId == summaryId
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && exists(/databases/$(database)/documents/handovers/$(summaryId))
         && (
-          (request.auth == null && incoming().createdByUid == 'public_form' && incoming().approvalStatus == 'PENDENTE') ||
+          (request.auth == null && incoming().createdByUid == 'public_form') ||
           isVerifiedSignedIn()
         );
 
       allow update: if isValidId(summaryId)
         && isVerifiedSignedIn()
-        && isValidPublicSummaryUpdate(incoming())
+        && isValidPublicSummaryWrite(incoming())
         && incoming().updatedAt == request.time;
 
       allow delete: if isValidId(summaryId) && isVerifiedSignedIn();

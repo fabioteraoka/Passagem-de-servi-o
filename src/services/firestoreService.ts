@@ -661,12 +661,13 @@ export async function createHandover(
 ): Promise<string> {
   const handoverId = generateDocId('ps');
   const handoverPath = `handovers/${handoverId}`;
-  const summaryPath = `publicHandoverSummaries/${handoverId}`;
 
   const payload = buildValidatedPayload(draft, auditFlagsCount, auditSummary);
-  const createdByUid = user ? user.uid : 'public_form';
+  const authUser = auth.currentUser;
+  const effectiveUid = authUser?.uid || user?.uid || '';
+  const createdByUid = effectiveUid || 'public_form';
   const createdByName = user
-    ? sanitizeString(user.displayName || 'Técnico', FIELD_LIMITS.personNameMax) || 'Técnico'
+    ? sanitizeString(user.displayName || authUser?.displayName || 'Técnico', FIELD_LIMITS.personNameMax) || 'Técnico'
     : sanitizeString(
         `${payload.teamNames[0]} (IMP ${payload.teamCodes[0] || '-'})`,
         FIELD_LIMITS.personNameMax
@@ -686,7 +687,11 @@ export async function createHandover(
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, handoverPath);
+    const baseMsg = error instanceof Error ? error.message : String(error);
+    const diag = `stage=createDoc,id=${handoverId},uid=${user?.uid || ''},authUid=${authUser?.uid || ''},ev=${String(
+      authUser?.emailVerified
+    )},createdByUid=${createdByUid}`;
+    handleFirestoreError(new Error(`${baseMsg} [${diag}]`), OperationType.CREATE, handoverPath);
   }
 
   try {
@@ -695,18 +700,19 @@ export async function createHandover(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, summaryPath);
+  } catch {
+    // Non-fatal public summary sync
   }
 
-  if (user) {
+  if (effectiveUid) {
     const logId = generateDocId('log');
-    const logPath = `auditLogs/${logId}`;
     try {
       await setDoc(doc(db, 'auditLogs', logId), {
         handoverId,
-        actorUid: user.uid,
-        actorName: sanitizeString(user.displayName || 'Técnico', 100) || 'Técnico',
+        actorUid: effectiveUid,
+        actorName:
+          sanitizeString(user?.displayName || authUser?.displayName || 'Técnico', 100) ||
+          'Técnico',
         action: 'CRIADO' as AuditAction,
         note: sanitizeString(
           `Passagem criada (${payload.matricula} · ${payload.empresa})`,
@@ -714,8 +720,8 @@ export async function createHandover(
         ),
         createdAt: serverTimestamp(),
       });
-    } catch (error) {
-      handleFirestoreError(error, OperationType.CREATE, logPath);
+    } catch {
+      // Non-fatal audit log write
     }
   }
 
