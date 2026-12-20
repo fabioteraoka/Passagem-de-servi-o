@@ -28,6 +28,8 @@ import {
   MechanicItem,
   PendingInvite,
   PublicHandoverSummary,
+  QualiArchiveImportReceipt,
+  QualiArchiveImportReceiptEntry,
   ServiceStage,
   TaskStatus,
   TimeSheetAdjustment,
@@ -36,7 +38,9 @@ import {
   UserRole,
 } from '../types/handover';
 import {
+  analyzeHandoverIssues,
   computeDurationMinutes,
+  extractOsNumbersFromHandover,
   formatMinutesToHHMM,
   generateHandoverText,
   getTeamOvertimeArray,
@@ -44,7 +48,13 @@ import {
   HandoverDraft,
   parseOvertimeMinutes,
   sanitizeString,
+  summarizeAuditIssues,
 } from '../utils/handoverLogic';
+import {
+  checkDuplicateAgainstSources,
+  QualiArchivePreparedItem,
+  validateDraftForImportCreation,
+} from '../utils/qualiArchiveParser';
 
 function generateDocId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -120,6 +130,10 @@ const HANDOVER_SCHEMA_KEYS = new Set<string>([
   'maskReceived',
   'pcpObs',
   'reportSummaryOverride',
+  'origemRegistro',
+  'packageId',
+  'idempotencyKey',
+  'originalText',
 ]);
 
 const PUBLIC_SUMMARY_SCHEMA_KEYS = new Set<string>([
@@ -181,6 +195,13 @@ export function normalizeHandoverRecord(
     pcpObs: typeof data.pcpObs === 'string' ? data.pcpObs : '',
     reportSummaryOverride:
       typeof data.reportSummaryOverride === 'string' ? data.reportSummaryOverride : '',
+    origemRegistro:
+      typeof data.origemRegistro === 'string' ? data.origemRegistro : undefined,
+    packageId: typeof data.packageId === 'string' ? data.packageId : undefined,
+    idempotencyKey:
+      typeof data.idempotencyKey === 'string' ? data.idempotencyKey : undefined,
+    originalText:
+      typeof data.originalText === 'string' ? data.originalText : undefined,
   };
 }
 
@@ -199,6 +220,12 @@ export async function fetchAllHandovers(maxRows = 250): Promise<HandoverRecord[]
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
+}
+
+export async function fetchHandoversForIdempotencyCheck(
+  maxRows = 2000
+): Promise<HandoverRecord[]> {
+  return fetchAllHandovers(maxRows);
 }
 
 export async function fetchCompanies(): Promise<CompanyItem[]> {
@@ -733,12 +760,15 @@ function diagnoseHandoverRuleChecks(
   existingData: Record<string, unknown>
 ): string[] {
   const issues: string[] = [];
+  const optionalKeys = new Set<string>([
+    'origemRegistro',
+    'packageId',
+    'idempotencyKey',
+    'originalText',
+  ]);
   const mergedKeys = Object.keys(merged);
-  if (mergedKeys.length !== 68) {
-    issues.push(`keysCount=${mergedKeys.length}`);
-  }
   for (const k of HANDOVER_SCHEMA_KEYS) {
-    if (!(k in merged)) {
+    if (!optionalKeys.has(k) && !(k in merged)) {
       issues.push(`missing:${k}`);
     }
   }
@@ -1520,4 +1550,241 @@ export async function saveTimeSheetAdjustmentsBatch(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
+}
+
+export async function importQualiArchiveHandovers(params: {
+  schema: string;
+  packageId: string;
+  items: QualiArchivePreparedItem[];
+  actor: UserProfile;
+}): Promise<QualiArchiveImportReceipt> {
+  const authUser = auth.currentUser;
+  const effectiveUid = authUser?.uid || params.actor.uid;
+  const createdByName =
+    sanitizeString(
+      params.actor.displayName || authUser?.displayName || params.actor.email || 'PCP',
+      FIELD_LIMITS.personNameMax
+    ) || 'PCP';
+  const cleanPackageId = sanitizeString(params.packageId, FIELD_LIMITS.packageIdMax);
+
+  const freshExisting = await fetchHandoversForIdempotencyCheck(2000);
+  const combinedPool: HandoverRecord[] = [...freshExisting];
+
+  const entries: QualiArchiveImportReceiptEntry[] = [];
+  let createdCount = 0;
+  let duplicateCount = 0;
+  let uncertainSkippedCount = 0;
+  let errorCount = 0;
+  let failedCount = 0;
+
+  for (const item of params.items) {
+    const workOrderSummary = extractOsNumbersFromHandover(item.draft);
+
+    if (item.classification === 'DUPLICADO') {
+      duplicateCount += 1;
+      entries.push({
+        index: item.index,
+        idempotencyKey: item.idempotencyKey,
+        matricula: item.draft.matricula || '-',
+        data: item.draft.data || '-',
+        workOrder: workOrderSummary,
+        classification: 'DUPLICADO',
+        outcome: 'IGNORADO_DUPLICADO',
+        detail: item.reasons[0] || 'Duplicado detectado na prévia.',
+      });
+      continue;
+    }
+
+    if (item.classification === 'ERRO') {
+      errorCount += 1;
+      entries.push({
+        index: item.index,
+        idempotencyKey: item.idempotencyKey,
+        matricula: item.draft.matricula || '-',
+        data: item.draft.data || '-',
+        workOrder: workOrderSummary,
+        classification: 'ERRO',
+        outcome: 'IGNORADO_ERRO',
+        detail: item.reasons.join(' | ') || 'Item inválido.',
+      });
+      continue;
+    }
+
+    if (item.classification === 'INCERTO') {
+      uncertainSkippedCount += 1;
+      entries.push({
+        index: item.index,
+        idempotencyKey: item.idempotencyKey,
+        matricula: item.draft.matricula || '-',
+        data: item.draft.data || '-',
+        workOrder: workOrderSummary,
+        classification: 'INCERTO',
+        outcome: 'IGNORADO_INCERTO',
+        detail: 'Incerto não liberado pelo PCP durante a revisão.',
+      });
+      continue;
+    }
+
+    // Classification === 'NOVO': re-check duplicates against live DB + previously created items in this run
+    const liveDup = checkDuplicateAgainstSources(
+      item.idempotencyKey,
+      item.draft,
+      combinedPool,
+      []
+    );
+    if (liveDup) {
+      duplicateCount += 1;
+      entries.push({
+        index: item.index,
+        idempotencyKey: item.idempotencyKey,
+        matricula: item.draft.matricula || '-',
+        data: item.draft.data || '-',
+        workOrder: workOrderSummary,
+        classification: 'DUPLICADO',
+        outcome: 'IGNORADO_DUPLICADO',
+        detail:
+          liveDup.matchedBy === 'IDEMPOTENCY_KEY'
+            ? `Duplicado por idempotencyKey no banco: ${liveDup.matchedTarget}`
+            : `Duplicado por OS + data + matrícula no banco: ${liveDup.matchedTarget}`,
+      });
+      continue;
+    }
+
+    const liveErrors = validateDraftForImportCreation(item.draft);
+    if (liveErrors.length > 0 || !item.idempotencyKey.trim() || !item.originalText.trim()) {
+      errorCount += 1;
+      entries.push({
+        index: item.index,
+        idempotencyKey: item.idempotencyKey,
+        matricula: item.draft.matricula || '-',
+        data: item.draft.data || '-',
+        workOrder: workOrderSummary,
+        classification: 'ERRO',
+        outcome: 'IGNORADO_ERRO',
+        detail: liveErrors.join(' | ') || 'Campos obrigatórios ausentes para criação.',
+      });
+      continue;
+    }
+
+    const handoverId = generateDocId('ps');
+    try {
+      const issues = analyzeHandoverIssues(item.draft, combinedPool);
+      const auditSummary = summarizeAuditIssues(issues);
+      const payload = buildValidatedPayload(item.draft, issues.length, auditSummary);
+      const cleanIdempotencyKey = sanitizeString(
+        item.idempotencyKey,
+        FIELD_LIMITS.idempotencyKeyMax
+      );
+      const cleanOriginalText = sanitizeString(
+        item.originalText,
+        FIELD_LIMITS.originalTextMax
+      );
+
+      await setDoc(doc(db, 'handovers', handoverId), {
+        createdByUid: effectiveUid,
+        createdByName,
+        ...payload,
+        approvalStatus: 'PENDENTE' as ApprovalStatus,
+        approvedByUid: '',
+        approvedByName: '',
+        approvalNote: '',
+        approvedAtIso: '',
+        origemRegistro: 'QUALIARCHIVE',
+        packageId: cleanPackageId,
+        idempotencyKey: cleanIdempotencyKey,
+        originalText: cleanOriginalText,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+
+      try {
+        await setDoc(doc(db, 'publicHandoverSummaries', handoverId), {
+          ...buildPublicSummaryFields(handoverId, effectiveUid, payload, 'PENDENTE'),
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-fatal summary sync
+      }
+
+      try {
+        const logId = generateDocId('log');
+        await setDoc(doc(db, 'auditLogs', logId), {
+          handoverId,
+          actorUid: effectiveUid,
+          actorName: createdByName,
+          action: 'CRIADO' as AuditAction,
+          note: sanitizeString(
+            `Importado via pacote QualiArchive ${cleanPackageId}${
+              item.resolvedByPcp ? ' (incerto revisado pelo PCP)' : ''
+            }`,
+            500
+          ),
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        // Non-fatal audit log write
+      }
+
+      combinedPool.push(
+        normalizeHandoverRecord(handoverId, {
+          createdByUid: effectiveUid,
+          createdByName,
+          ...payload,
+          approvalStatus: 'PENDENTE',
+          approvedByUid: '',
+          approvedByName: '',
+          approvalNote: '',
+          approvedAtIso: '',
+          origemRegistro: 'QUALIARCHIVE',
+          packageId: cleanPackageId,
+          idempotencyKey: cleanIdempotencyKey,
+          originalText: cleanOriginalText,
+        })
+      );
+
+      createdCount += 1;
+      entries.push({
+        index: item.index,
+        idempotencyKey: cleanIdempotencyKey,
+        matricula: payload.matricula,
+        data: payload.data,
+        workOrder: extractOsNumbersFromHandover(payload),
+        classification: 'NOVO',
+        outcome: 'CRIADO',
+        handoverId,
+        detail: item.resolvedByPcp
+          ? 'Criado como PENDENTE (revisado pelo PCP)'
+          : 'Criado como PENDENTE',
+      });
+    } catch (err) {
+      failedCount += 1;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      entries.push({
+        index: item.index,
+        idempotencyKey: item.idempotencyKey,
+        matricula: item.draft.matricula || '-',
+        data: item.draft.data || '-',
+        workOrder: workOrderSummary,
+        classification: 'NOVO',
+        outcome: 'FALHA_GRAVACAO',
+        detail: `Falha ao gravar no banco: ${errMsg}`,
+      });
+    }
+  }
+
+  return {
+    packageId: cleanPackageId,
+    schema: params.schema,
+    importedAtIso: new Date().toISOString(),
+    actorName: createdByName,
+    actorEmail: params.actor.email || authUser?.email || undefined,
+    totalInPackage: params.items.length,
+    createdCount,
+    duplicateCount,
+    uncertainSkippedCount,
+    errorCount,
+    failedCount,
+    entries,
+  };
 }

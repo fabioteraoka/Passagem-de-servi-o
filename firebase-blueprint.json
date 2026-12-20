@@ -158,6 +158,10 @@
         "approvedAtIso": { "type": "string", "maxLength": 40 },
         "auditFlagsCount": { "type": "number" },
         "auditSummary": { "type": "string", "maxLength": 600 },
+        "origemRegistro": { "type": "string", "maxLength": 30 },
+        "packageId": { "type": "string", "maxLength": 128 },
+        "idempotencyKey": { "type": "string", "maxLength": 200 },
+        "originalText": { "type": "string", "maxLength": 10000 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

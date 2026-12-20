@@ -6,6 +6,7 @@ import {
   ClipboardList,
   ClipboardPaste,
   Copy,
+  FileJson,
   LogIn,
   LogOut,
   Plus,
@@ -20,6 +21,7 @@ import { useAuth } from './context/AuthContext';
 import { BaseBoardView } from './components/BaseBoardView';
 import { HandoverFormView } from './components/HandoverFormView';
 import { ImportHandoverView } from './components/ImportHandoverView';
+import { ImportQualiArchiveView } from './components/ImportQualiArchiveView';
 import { ApprovalQueueView } from './components/ApprovalQueueView';
 import { ReportsAndDashboardView } from './components/ReportsAndDashboardView';
 import { AdminManagementView } from './components/AdminManagementView';
@@ -41,7 +43,14 @@ import {
 import { HandoverDraft } from './utils/handoverLogic';
 import { IMPACTO_BRAND } from './utils/companyBranding';
 
-type AppTab = 'BASE' | 'FORM' | 'IMPORTAR' | 'AUDITORIA' | 'RELATORIOS' | 'ADMIN';
+type AppTab =
+  | 'BASE'
+  | 'FORM'
+  | 'IMPORTAR'
+  | 'IMPORTAR_QUALIARCHIVE'
+  | 'AUDITORIA'
+  | 'RELATORIOS'
+  | 'ADMIN';
 type PublicTab = 'FORM' | 'CONSULTA';
 
 export default function App() {
@@ -476,6 +485,12 @@ export default function App() {
     ...(canValidate
       ? [
           {
+            id: 'IMPORTAR_QUALIARCHIVE' as AppTab,
+            label: 'Importar QualiArchive',
+            shortLabel: 'QualiArch',
+            icon: <FileJson className="w-5 h-5" />,
+          },
+          {
             id: 'AUDITORIA' as AppTab,
             label: 'Auditoria & Aprovação',
             shortLabel: 'Auditoria',
@@ -507,6 +522,8 @@ export default function App() {
         : 'Nova Passagem de Serviço'
       : activeTab === 'IMPORTAR'
       ? 'Importar Texto da Passagem'
+      : activeTab === 'IMPORTAR_QUALIARCHIVE'
+      ? 'Importar pacote QualiArchive'
       : activeTab === 'AUDITORIA'
       ? 'Auditoria de Duplicidades e Aprovação'
       : activeTab === 'RELATORIOS'
@@ -686,6 +703,27 @@ export default function App() {
                 setImportedNotice(msg);
                 setActiveTab('FORM');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+            />
+          )}
+
+          {activeTab === 'IMPORTAR_QUALIARCHIVE' && canValidate && (
+            <ImportQualiArchiveView
+              currentUser={profile}
+              bases={bases}
+              companies={companies}
+              mechanics={mechanics}
+              existingHandovers={handovers}
+              onImportCompleted={(receipt) => {
+                if (receipt.createdCount > 0) {
+                  showToast(
+                    `Pacote ${receipt.packageId}: ${receipt.createdCount} passagem(ns) criada(s) como PENDENTE.`
+                  );
+                } else {
+                  showToast(
+                    `Pacote ${receipt.packageId} conferido: 0 novas passagens criadas.`
+                  );
+                }
               }}
             />
           )}

@@ -134,8 +134,41 @@ export interface HandoverRecord {
   approvedAtIso: string;
   auditFlagsCount: number;
   auditSummary: string;
+  origemRegistro?: string;
+  packageId?: string;
+  idempotencyKey?: string;
+  originalText?: string;
   createdAt?: unknown;
   updatedAt?: unknown;
+}
+
+export type QualiArchiveItemClassification = 'NOVO' | 'DUPLICADO' | 'INCERTO' | 'ERRO';
+
+export interface QualiArchiveImportReceiptEntry {
+  index: number;
+  idempotencyKey: string;
+  matricula: string;
+  data: string;
+  workOrder: string;
+  classification: QualiArchiveItemClassification;
+  outcome: 'CRIADO' | 'IGNORADO_DUPLICADO' | 'IGNORADO_INCERTO' | 'IGNORADO_ERRO' | 'FALHA_GRAVACAO';
+  handoverId?: string;
+  detail: string;
+}
+
+export interface QualiArchiveImportReceipt {
+  packageId: string;
+  schema: string;
+  importedAtIso: string;
+  actorName: string;
+  actorEmail?: string;
+  totalInPackage: number;
+  createdCount: number;
+  duplicateCount: number;
+  uncertainSkippedCount: number;
+  errorCount: number;
+  failedCount: number;
+  entries: QualiArchiveImportReceiptEntry[];
 }
 
 export interface PublicHandoverSummary {
@@ -241,6 +274,10 @@ export const FIELD_LIMITS = {
   generatedTextMax: 6000,
   approvalNoteMax: 500,
   auditSummaryMax: 600,
+  origemRegistroMax: 30,
+  packageIdMax: 128,
+  idempotencyKeyMax: 200,
+  originalTextMax: 10000,
   tsWorkOrderMax: 40,
   tsTasksMax: 100,
   tsRemarksMax: 300,

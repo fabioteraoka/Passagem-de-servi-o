@@ -283,7 +283,8 @@ service cloud.firestore {
           'auditFlagsCount', 'auditSummary', 'createdAt', 'updatedAt',
           'teamOvertimeMinutes', 'overtimeScheduleMinutes', 'overtimeMaintenanceMinutes',
           'additionalServices', 'arrInfo', 'depInfo', 'billable',
-          'osReceived', 'maskReceived', 'pcpObs', 'reportSummaryOverride'
+          'osReceived', 'maskReceived', 'pcpObs', 'reportSummaryOverride',
+          'origemRegistro', 'packageId', 'idempotencyKey', 'originalText'
         ])
         && (!('createdByUid' in d) || (d.createdByUid is string && d.createdByUid.size() <= 128))
         && (!('createdByName' in d) || (d.createdByName is string && d.createdByName.size() <= 100))
@@ -291,7 +292,11 @@ service cloud.firestore {
         && (!('empresa' in d) || (d.empresa is string && d.empresa.size() <= 100))
         && (!('base' in d) || (d.base is string && d.base.size() <= 20))
         && (!('data' in d) || (d.data is string && d.data.size() <= 20))
-        && (!('generatedText' in d) || (d.generatedText is string && d.generatedText.size() <= 10000));
+        && (!('generatedText' in d) || (d.generatedText is string && d.generatedText.size() <= 10000))
+        && (!('origemRegistro' in d) || (d.origemRegistro is string && d.origemRegistro.size() <= 30))
+        && (!('packageId' in d) || (d.packageId is string && d.packageId.size() <= 128))
+        && (!('idempotencyKey' in d) || (d.idempotencyKey is string && d.idempotencyKey.size() <= 200))
+        && (!('originalText' in d) || (d.originalText is string && d.originalText.size() <= 10000));
     }
 
     function isValidAuditLog(d) {
