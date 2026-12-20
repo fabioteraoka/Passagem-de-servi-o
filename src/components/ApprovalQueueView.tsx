@@ -38,7 +38,11 @@ export function ApprovalQueueView({
 
   const counts = useMemo(() => {
     return {
-      ALERTAS: evaluated.filter((e) => e.record.approvalStatus === 'PENDENTE' && e.issues.length > 0).length,
+      ALERTAS: evaluated.filter(
+        (e) =>
+          e.record.approvalStatus === 'PENDENTE' &&
+          (e.issues.length > 0 || (e.record.importUncertainties?.length || 0) > 0)
+      ).length,
       PENDENTE: evaluated.filter((e) => e.record.approvalStatus === 'PENDENTE').length,
       APROVADO: evaluated.filter((e) => e.record.approvalStatus === 'APROVADO').length,
       REJEITADO: evaluated.filter((e) => e.record.approvalStatus === 'REJEITADO').length,
@@ -47,7 +51,11 @@ export function ApprovalQueueView({
 
   const visibleList = useMemo(() => {
     if (tab === 'ALERTAS') {
-      return evaluated.filter((e) => e.record.approvalStatus === 'PENDENTE' && e.issues.length > 0);
+      return evaluated.filter(
+        (e) =>
+          e.record.approvalStatus === 'PENDENTE' &&
+          (e.issues.length > 0 || (e.record.importUncertainties?.length || 0) > 0)
+      );
     }
     return evaluated.filter((e) => e.record.approvalStatus === tab);
   }, [evaluated, tab]);
@@ -151,23 +159,33 @@ export function ApprovalQueueView({
                   <div>
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-mono text-base font-bold text-slate-900">
-                        {record.matricula}
+                        {record.matricula || 'Sem matrícula'}
                       </span>
                       <span className="text-sm font-semibold text-slate-700">
-                        · {record.empresa}
+                        · {record.empresa || 'Empresa não informada'}
                       </span>
                       <span className="text-xs font-mono text-slate-500">
-                        · Base {record.base} · {record.data}
+                        · Base {record.base || '-'} · {record.data || 'Sem data'}
                       </span>
+                      {record.origemRegistro === 'QUALIARCHIVE' && (
+                        <span className="text-xs font-mono font-semibold text-[#0F4C81]">
+                          · QualiArchive
+                        </span>
+                      )}
                     </div>
                     <div className="text-xs text-slate-600 mt-1 font-mono tabular-nums">
-                      Voo {record.voo || '-'} · Horário {record.entradaReal}–{record.saidaReal} (
-                      {formatMinutesToHHMM(record.durationMinutes)}) · HH:{' '}
+                      Voo {record.voo || '-'} · Horário {record.entradaReal || '--:--'}–
+                      {record.saidaReal || '--:--'} ({formatMinutesToHHMM(record.durationMinutes)}) · HH:{' '}
                       {formatMinutesToDecimalHours(record.totalManHoursMinutes)}h · Release:{' '}
                       {record.releaseNum || '-'}
                     </div>
                     <div className="text-xs text-slate-500 mt-1">
-                      Equipe: {record.teamNames.map((n, i) => `${n} (IMP ${record.teamCodes[i] || '-'})`).join(', ')}
+                      Equipe:{' '}
+                      {record.teamNames.length > 0
+                        ? record.teamNames
+                            .map((n, i) => `${n} (IMP ${record.teamCodes[i] || '-'})`)
+                            .join(', ')
+                        : 'Não identificada'}
                     </div>
                   </div>
 
@@ -236,6 +254,31 @@ export function ApprovalQueueView({
                   <div className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/50 text-xs text-emerald-900">
                     Consistência verificada: nenhuma duplicidade ou conflito de horário encontrado.
                   </div>
+                )}
+
+                {record.importUncertainties && record.importUncertainties.length > 0 && (
+                  <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50/70 text-xs text-amber-900 space-y-1.5">
+                    <div className="font-semibold">
+                      Incertezas da importação QualiArchive ({record.importUncertainties.length})
+                    </div>
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      {record.importUncertainties.map((u, idx) => (
+                        <li key={idx}>{u}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {record.originalText && (
+                  <details className="border border-slate-200 rounded-xl bg-slate-50/60 p-3 text-xs">
+                    <summary className="cursor-pointer font-semibold text-slate-700 select-none">
+                      Texto original (QualiArchive
+                      {record.packageId ? ` · pacote ${record.packageId}` : ''})
+                    </summary>
+                    <pre className="mt-2.5 p-3 bg-white border border-slate-200 rounded-lg font-mono text-xs text-slate-800 whitespace-pre-wrap leading-relaxed max-h-60 overflow-y-auto">
+                      {record.originalText}
+                    </pre>
+                  </details>
                 )}
 
                 {record.approvalStatus === 'PENDENTE' ? (

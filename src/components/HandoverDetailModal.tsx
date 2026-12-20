@@ -177,10 +177,11 @@ export function HandoverDetailModal({
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-4 shrink-0">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-slate-900 font-mono">
-              {record.matricula} · {record.empresa}
+              {record.matricula || 'Sem matrícula'} · {record.empresa || 'Empresa não informada'}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
-              Base {record.base} · {record.data} · Lançado por {record.createdByName} · Auditoria:{' '}
+              Base {record.base || '-'} · {record.data || 'Sem data'} · Lançado por {record.createdByName}
+              {record.origemRegistro === 'QUALIARCHIVE' ? ' · Origem: QualiArchive' : ''} · Auditoria:{' '}
               <strong
                 className={
                   record.approvalStatus === 'APROVADO'
@@ -253,7 +254,8 @@ export function HandoverDetailModal({
             <div>
               <div className="text-slate-500">Horário / Duração</div>
               <div className="font-mono font-semibold text-slate-900 tabular-nums mt-0.5">
-                {record.entradaReal}–{record.saidaReal} ({formatMinutesToHHMM(record.durationMinutes)})
+                {record.entradaReal || '--:--'}–{record.saidaReal || '--:--'} (
+                {formatMinutesToHHMM(record.durationMinutes)})
               </div>
             </div>
             <div>
@@ -359,6 +361,39 @@ export function HandoverDetailModal({
               {record.generatedText}
             </pre>
           </div>
+
+          {record.importUncertainties && record.importUncertainties.length > 0 && (
+            <div className="p-4 rounded-xl bg-amber-50/70 border border-amber-200 space-y-2">
+              <div className="text-xs font-semibold text-amber-900">
+                Incertezas / Campos não lidos na importação QualiArchive ({record.importUncertainties.length})
+              </div>
+              <ul className="list-disc pl-4 space-y-1 text-xs text-amber-900">
+                {record.importUncertainties.map((u, idx) => (
+                  <li key={idx}>{u}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {record.originalText && (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold text-slate-700">
+                  Texto Original (QualiArchive)
+                </h3>
+                {(record.packageId || record.idempotencyKey) && (
+                  <span className="text-[11px] font-mono text-slate-500">
+                    {record.packageId ? `Pacote ${record.packageId}` : ''}
+                    {record.packageId && record.idempotencyKey ? ' · ' : ''}
+                    {record.idempotencyKey ? `Key ${record.idempotencyKey}` : ''}
+                  </span>
+                )}
+              </div>
+              <pre className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono text-slate-800 whitespace-pre-wrap leading-relaxed max-h-64 overflow-y-auto">
+                {record.originalText}
+              </pre>
+            </div>
+          )}
 
           {/* Approval Actions for Approver / Admin */}
           {canApprove && (

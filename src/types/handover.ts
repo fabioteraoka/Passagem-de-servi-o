@@ -138,6 +138,7 @@ export interface HandoverRecord {
   packageId?: string;
   idempotencyKey?: string;
   originalText?: string;
+  importUncertainties?: string[];
   createdAt?: unknown;
   updatedAt?: unknown;
 }
@@ -151,7 +152,9 @@ export interface QualiArchiveImportReceiptEntry {
   data: string;
   workOrder: string;
   classification: QualiArchiveItemClassification;
-  outcome: 'CRIADO' | 'IGNORADO_DUPLICADO' | 'IGNORADO_INCERTO' | 'IGNORADO_ERRO' | 'FALHA_GRAVACAO';
+  hadUncertainties?: boolean;
+  uncertainties?: string[];
+  outcome: 'CRIADO' | 'IGNORADO_DUPLICADO' | 'IGNORADO_ERRO' | 'FALHA_GRAVACAO';
   handoverId?: string;
   detail: string;
 }
@@ -164,11 +167,31 @@ export interface QualiArchiveImportReceipt {
   actorEmail?: string;
   totalInPackage: number;
   createdCount: number;
+  createdWithUncertaintiesCount: number;
   duplicateCount: number;
-  uncertainSkippedCount: number;
   errorCount: number;
   failedCount: number;
   entries: QualiArchiveImportReceiptEntry[];
+}
+
+export interface QualiArchiveRollbackPreview {
+  packageId: string;
+  importedAtIso: string;
+  importedAtLabel: string;
+  pendingCount: number;
+  preservedNonPendingCount: number;
+  totalInPackage: number;
+}
+
+export interface QualiArchiveRollbackReceipt {
+  packageId: string;
+  importedAtLabel: string;
+  deletedAtIso: string;
+  actorName: string;
+  actorEmail?: string;
+  deletedCount: number;
+  preservedNonPendingCount: number;
+  deletedIds: string[];
 }
 
 export interface PublicHandoverSummary {

@@ -162,6 +162,7 @@
         "packageId": { "type": "string", "maxLength": 128 },
         "idempotencyKey": { "type": "string", "maxLength": 200 },
         "originalText": { "type": "string", "maxLength": 10000 },
+        "importUncertainties": { "type": "array", "items": { "type": "string", "maxLength": 400 } },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

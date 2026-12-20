@@ -30,6 +30,8 @@ import {
   PublicHandoverSummary,
   QualiArchiveImportReceipt,
   QualiArchiveImportReceiptEntry,
+  QualiArchiveRollbackPreview,
+  QualiArchiveRollbackReceipt,
   ServiceStage,
   TaskStatus,
   TimeSheetAdjustment,
@@ -52,8 +54,7 @@ import {
 } from '../utils/handoverLogic';
 import {
   checkDuplicateAgainstSources,
-  QualiArchivePreparedItem,
-  validateDraftForImportCreation,
+  validateAndPrepareQualiArchivePackage,
 } from '../utils/qualiArchiveParser';
 
 function generateDocId(prefix: string): string {
@@ -134,6 +135,7 @@ const HANDOVER_SCHEMA_KEYS = new Set<string>([
   'packageId',
   'idempotencyKey',
   'originalText',
+  'importUncertainties',
 ]);
 
 const PUBLIC_SUMMARY_SCHEMA_KEYS = new Set<string>([
@@ -202,6 +204,9 @@ export function normalizeHandoverRecord(
       typeof data.idempotencyKey === 'string' ? data.idempotencyKey : undefined,
     originalText:
       typeof data.originalText === 'string' ? data.originalText : undefined,
+    importUncertainties: Array.isArray(data.importUncertainties)
+      ? data.importUncertainties.filter((v): v is string => typeof v === 'string')
+      : undefined,
   };
 }
 
@@ -652,6 +657,149 @@ function buildValidatedPayload(
   };
 }
 
+function buildQualiArchivePayload(
+  draft: HandoverDraft,
+  auditFlagsCount: number,
+  auditSummary: string
+) {
+  const durationMinutes = computeDurationMinutes(draft.entradaReal, draft.saidaReal);
+  const rawTeamEntries = draft.teamNames
+    .map((n, idx) => ({
+      name: sanitizeString(n, FIELD_LIMITS.personNameMax),
+      code: sanitizeString(draft.teamCodes[idx] || '-', FIELD_LIMITS.codImpMax) || '-',
+      ot: Math.max(0, Math.min(1440, Math.round(Number(draft.teamOvertimeMinutes?.[idx]) || 0))),
+    }))
+    .filter((p) => p.name.length > 0)
+    .slice(0, 8);
+
+  const cleanTeamNames = rawTeamEntries.map((p) => p.name);
+  const cleanTeamCodes = rawTeamEntries.map((p) => p.code);
+  const draftTotalOt = parseOvertimeMinutes(draft.horaExtra);
+  const hasExplicitTeamOt = rawTeamEntries.some((p) => p.ot > 0);
+  const cleanTeamOvertimeMinutes =
+    rawTeamEntries.length === 0
+      ? []
+      : hasExplicitTeamOt
+      ? rawTeamEntries.map((p) => p.ot)
+      : rawTeamEntries.map((_, i) => (i === 0 ? Math.min(1440, draftTotalOt) : 0));
+
+  const overtimeScheduleMinutes = Math.max(
+    0,
+    Math.min(10000, Math.round(Number(draft.overtimeScheduleMinutes) || 0))
+  );
+  const overtimeMaintenanceMinutes = Math.max(
+    0,
+    Math.min(10000, Math.round(Number(draft.overtimeMaintenanceMinutes) || 0))
+  );
+  const overtimeMinutes = Math.min(
+    10000,
+    getTotalOvertimeMinutesFromRecord({
+      overtimeMinutes: draftTotalOt,
+      teamOvertimeMinutes: hasExplicitTeamOt ? cleanTeamOvertimeMinutes : undefined,
+      overtimeScheduleMinutes,
+      overtimeMaintenanceMinutes,
+    })
+  );
+  const normalizedHoraExtra =
+    overtimeMinutes > 0
+      ? formatMinutesToHHMM(Math.min(5999, overtimeMinutes))
+      : sanitizeString(draft.horaExtra || '', 5);
+
+  const cleanBase = sanitizeString((draft.base || '').toUpperCase(), FIELD_LIMITS.baseMax);
+  const cleanEmpresa = sanitizeString(draft.empresa || '', FIELD_LIMITS.empresaMax);
+  const cleanMatricula = sanitizeString((draft.matricula || '').toUpperCase(), FIELD_LIMITS.matriculaMax);
+  const cleanData = sanitizeString(draft.data || '', 10);
+  const cleanEntrada = sanitizeString(draft.entradaReal || '', 5);
+  const cleanSaida = sanitizeString(draft.saidaReal || '', 5);
+  const totalManHoursMinutes = durationMinutes * cleanTeamNames.length;
+
+  const cleanBillable: BillableStatus =
+    draft.billable === 'SIM' || draft.billable === 'NAO' || draft.billable === 'N/A'
+      ? draft.billable
+      : 'SIM';
+  const safeTask = (val: unknown): TaskStatus =>
+    val === 'OK' || val === 'PEND' || val === 'N/A' ? val : 'N/A';
+  const safeStage = (val: unknown): ServiceStage =>
+    val === 'EM_ANDAMENTO' ||
+    val === 'AGUARDANDO_PECA' ||
+    val === 'PAUSADO' ||
+    val === 'CONCLUIDO'
+      ? val
+      : 'CONCLUIDO';
+
+  const normalizedDraft: HandoverDraft = {
+    base: cleanBase,
+    empresa: cleanEmpresa,
+    matricula: cleanMatricula,
+    data: cleanData,
+    voo: sanitizeString((draft.voo || '').toUpperCase(), FIELD_LIMITS.vooMax),
+    tipoAc: sanitizeString((draft.tipoAc || '').toUpperCase(), FIELD_LIMITS.tipoAcMax),
+    origem: sanitizeString((draft.origem || '').toUpperCase(), FIELD_LIMITS.iataMax),
+    destino: sanitizeString((draft.destino || '').toUpperCase(), FIELD_LIMITS.iataMax),
+    posicao: sanitizeString((draft.posicao || '').toUpperCase(), FIELD_LIMITS.posicaoMax),
+    combustivelKg: Math.max(0, Math.min(FIELD_LIMITS.combustivelMax, Number(draft.combustivelKg) || 0)),
+    decolagem: sanitizeString(draft.decolagem || '', 10),
+    tipoCheck: sanitizeString(draft.tipoCheck || '', FIELD_LIMITS.tipoCheckMax),
+    wo1: sanitizeString(draft.wo1 || '', FIELD_LIMITS.woMax),
+    wo1Obs: sanitizeString(draft.wo1Obs || '', FIELD_LIMITS.woObsMax),
+    wo2: sanitizeString(draft.wo2 || '', FIELD_LIMITS.woMax),
+    wo2Obs: sanitizeString(draft.wo2Obs || '', FIELD_LIMITS.woObsMax),
+    wo3: sanitizeString(draft.wo3 || '', FIELD_LIMITS.woMax),
+    wo3Obs: sanitizeString(draft.wo3Obs || '', FIELD_LIMITS.woObsMax),
+    wo4: sanitizeString(draft.wo4 || '', FIELD_LIMITS.woMax),
+    wo4Obs: sanitizeString(draft.wo4Obs || '', FIELD_LIMITS.woObsMax),
+    entradaReal: cleanEntrada,
+    saidaReal: cleanSaida,
+    releaseNum: sanitizeString(draft.releaseNum || '', FIELD_LIMITS.releaseMax),
+    horaExtra: normalizedHoraExtra,
+    referencias: sanitizeString(draft.referencias || '', FIELD_LIMITS.referenciasMax),
+    taskParabrisas: safeTask(draft.taskParabrisas),
+    taskCalibragemRodas: safeTask(draft.taskCalibragemRodas),
+    taskOleoIdg: safeTask(draft.taskOleoIdg),
+    taskOleoMotores: safeTask(draft.taskOleoMotores),
+    taskOleoHidraulico: safeTask(draft.taskOleoHidraulico),
+    taskOleoApu: safeTask(draft.taskOleoApu),
+    taskOxigenio: safeTask(draft.taskOxigenio),
+    taskDespreservacao: safeTask(draft.taskDespreservacao),
+    materialEmbarcado: sanitizeString(draft.materialEmbarcado || '', FIELD_LIMITS.materialMax),
+    outrosServicos: sanitizeString(draft.outrosServicos || '', FIELD_LIMITS.outrosMax),
+    pendenciasProximoTurno: sanitizeString(draft.pendenciasProximoTurno || '', FIELD_LIMITS.pendenciasMax),
+    serviceStage: safeStage(draft.serviceStage),
+    whereStopped: sanitizeString(draft.whereStopped || '', FIELD_LIMITS.whereStoppedMax),
+    nextResponsibleName: sanitizeString(draft.nextResponsibleName || '', FIELD_LIMITS.personNameMax),
+    nextResponsibleCodImp: sanitizeString(draft.nextResponsibleCodImp || '', FIELD_LIMITS.codImpMax),
+    teamNames: cleanTeamNames,
+    teamCodes: cleanTeamCodes.map((c) => c || '-'),
+    teamOvertimeMinutes: cleanTeamOvertimeMinutes,
+    overtimeScheduleMinutes,
+    overtimeMaintenanceMinutes,
+    additionalServices: sanitizeString(draft.additionalServices || '', FIELD_LIMITS.additionalServicesMax),
+    arrInfo: sanitizeString(draft.arrInfo || '', FIELD_LIMITS.arrDepInfoMax),
+    depInfo: sanitizeString(draft.depInfo || '', FIELD_LIMITS.arrDepInfoMax),
+    billable: cleanBillable,
+    osReceived: Boolean(draft.osReceived),
+    maskReceived: Boolean(draft.maskReceived),
+    pcpObs: sanitizeString(draft.pcpObs || '', FIELD_LIMITS.pcpObsMax),
+    reportSummaryOverride: sanitizeString(draft.reportSummaryOverride || '', FIELD_LIMITS.reportSummaryMax),
+  };
+
+  const generatedText = sanitizeString(
+    generateHandoverText(normalizedDraft),
+    FIELD_LIMITS.generatedTextMax
+  );
+  const safeFlags = Math.max(0, Math.min(50, Math.round(Number(auditFlagsCount) || 0)));
+
+  return {
+    ...normalizedDraft,
+    durationMinutes,
+    overtimeMinutes,
+    totalManHoursMinutes,
+    generatedText,
+    auditFlagsCount: safeFlags,
+    auditSummary: sanitizeString(auditSummary || '', FIELD_LIMITS.auditSummaryMax),
+  };
+}
+
 function buildPublicSummaryFields(
   handoverId: string,
   createdByUid: string,
@@ -765,6 +913,7 @@ function diagnoseHandoverRuleChecks(
     'packageId',
     'idempotencyKey',
     'originalText',
+    'importUncertainties',
   ]);
   const mergedKeys = Object.keys(merged);
   for (const k of HANDOVER_SCHEMA_KEYS) {
@@ -1553,11 +1702,15 @@ export async function saveTimeSheetAdjustmentsBatch(
 }
 
 export async function importQualiArchiveHandovers(params: {
-  schema: string;
-  packageId: string;
-  items: QualiArchivePreparedItem[];
+  rawJson: string;
+  bases: BaseItem[];
+  companies: CompanyItem[];
+  mechanics: MechanicItem[];
   actor: UserProfile;
-}): Promise<QualiArchiveImportReceipt> {
+}): Promise<
+  | { ok: false; packageErrors: string[] }
+  | { ok: true; receipt: QualiArchiveImportReceipt }
+> {
   const authUser = auth.currentUser;
   const effectiveUid = authUser?.uid || params.actor.uid;
   const createdByName =
@@ -1565,35 +1718,34 @@ export async function importQualiArchiveHandovers(params: {
       params.actor.displayName || authUser?.displayName || params.actor.email || 'PCP',
       FIELD_LIMITS.personNameMax
     ) || 'PCP';
-  const cleanPackageId = sanitizeString(params.packageId, FIELD_LIMITS.packageIdMax);
 
   const freshExisting = await fetchHandoversForIdempotencyCheck(2000);
+  const parsed = validateAndPrepareQualiArchivePackage(params.rawJson, {
+    existingHandovers: freshExisting,
+    bases: params.bases,
+    companies: params.companies,
+    mechanics: params.mechanics,
+  });
+
+  if (!parsed.isPackageValid) {
+    return {
+      ok: false,
+      packageErrors: parsed.packageErrors,
+    };
+  }
+
+  const cleanPackageId = sanitizeString(parsed.packageId, FIELD_LIMITS.packageIdMax);
   const combinedPool: HandoverRecord[] = [...freshExisting];
 
   const entries: QualiArchiveImportReceiptEntry[] = [];
   let createdCount = 0;
+  let createdWithUncertaintiesCount = 0;
   let duplicateCount = 0;
-  let uncertainSkippedCount = 0;
   let errorCount = 0;
   let failedCount = 0;
 
-  for (const item of params.items) {
+  for (const item of parsed.items) {
     const workOrderSummary = extractOsNumbersFromHandover(item.draft);
-
-    if (item.classification === 'DUPLICADO') {
-      duplicateCount += 1;
-      entries.push({
-        index: item.index,
-        idempotencyKey: item.idempotencyKey,
-        matricula: item.draft.matricula || '-',
-        data: item.draft.data || '-',
-        workOrder: workOrderSummary,
-        classification: 'DUPLICADO',
-        outcome: 'IGNORADO_DUPLICADO',
-        detail: item.reasons[0] || 'Duplicado detectado na prévia.',
-      });
-      continue;
-    }
 
     if (item.classification === 'ERRO') {
       errorCount += 1;
@@ -1605,27 +1757,27 @@ export async function importQualiArchiveHandovers(params: {
         workOrder: workOrderSummary,
         classification: 'ERRO',
         outcome: 'IGNORADO_ERRO',
-        detail: item.reasons.join(' | ') || 'Item inválido.',
+        detail: item.reasons.join(' | ') || 'Erro estrutural no item.',
       });
       continue;
     }
 
-    if (item.classification === 'INCERTO') {
-      uncertainSkippedCount += 1;
+    if (item.classification === 'DUPLICADO') {
+      duplicateCount += 1;
       entries.push({
         index: item.index,
         idempotencyKey: item.idempotencyKey,
         matricula: item.draft.matricula || '-',
         data: item.draft.data || '-',
         workOrder: workOrderSummary,
-        classification: 'INCERTO',
-        outcome: 'IGNORADO_INCERTO',
-        detail: 'Incerto não liberado pelo PCP durante a revisão.',
+        classification: 'DUPLICADO',
+        outcome: 'IGNORADO_DUPLICADO',
+        detail: item.reasons[0] || 'Duplicado detectado.',
       });
       continue;
     }
 
-    // Classification === 'NOVO': re-check duplicates against live DB + previously created items in this run
+    // Both NOVO and INCERTO are valid & non-duplicated -> re-check against live pool and create as PENDENTE
     const liveDup = checkDuplicateAgainstSources(
       item.idempotencyKey,
       item.draft,
@@ -1650,27 +1802,12 @@ export async function importQualiArchiveHandovers(params: {
       continue;
     }
 
-    const liveErrors = validateDraftForImportCreation(item.draft);
-    if (liveErrors.length > 0 || !item.idempotencyKey.trim() || !item.originalText.trim()) {
-      errorCount += 1;
-      entries.push({
-        index: item.index,
-        idempotencyKey: item.idempotencyKey,
-        matricula: item.draft.matricula || '-',
-        data: item.draft.data || '-',
-        workOrder: workOrderSummary,
-        classification: 'ERRO',
-        outcome: 'IGNORADO_ERRO',
-        detail: liveErrors.join(' | ') || 'Campos obrigatórios ausentes para criação.',
-      });
-      continue;
-    }
-
     const handoverId = generateDocId('ps');
     try {
       const issues = analyzeHandoverIssues(item.draft, combinedPool);
       const auditSummary = summarizeAuditIssues(issues);
-      const payload = buildValidatedPayload(item.draft, issues.length, auditSummary);
+      const totalFlags = issues.length + item.uncertainties.length;
+      const payload = buildQualiArchivePayload(item.draft, totalFlags, auditSummary);
       const cleanIdempotencyKey = sanitizeString(
         item.idempotencyKey,
         FIELD_LIMITS.idempotencyKeyMax
@@ -1679,6 +1816,10 @@ export async function importQualiArchiveHandovers(params: {
         item.originalText,
         FIELD_LIMITS.originalTextMax
       );
+      const cleanUncertainties = item.uncertainties
+        .map((u) => sanitizeString(u, 400))
+        .filter(Boolean)
+        .slice(0, 30);
 
       await setDoc(doc(db, 'handovers', handoverId), {
         createdByUid: effectiveUid,
@@ -1693,6 +1834,7 @@ export async function importQualiArchiveHandovers(params: {
         packageId: cleanPackageId,
         idempotencyKey: cleanIdempotencyKey,
         originalText: cleanOriginalText,
+        ...(cleanUncertainties.length > 0 ? { importUncertainties: cleanUncertainties } : {}),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
@@ -1716,7 +1858,9 @@ export async function importQualiArchiveHandovers(params: {
           action: 'CRIADO' as AuditAction,
           note: sanitizeString(
             `Importado via pacote QualiArchive ${cleanPackageId}${
-              item.resolvedByPcp ? ' (incerto revisado pelo PCP)' : ''
+              cleanUncertainties.length > 0
+                ? ` (${cleanUncertainties.length} incerteza(s) para validação PCP)`
+                : ''
             }`,
             500
           ),
@@ -1740,22 +1884,29 @@ export async function importQualiArchiveHandovers(params: {
           packageId: cleanPackageId,
           idempotencyKey: cleanIdempotencyKey,
           originalText: cleanOriginalText,
+          ...(cleanUncertainties.length > 0 ? { importUncertainties: cleanUncertainties } : {}),
         })
       );
 
       createdCount += 1;
+      if (cleanUncertainties.length > 0) {
+        createdWithUncertaintiesCount += 1;
+      }
       entries.push({
         index: item.index,
         idempotencyKey: cleanIdempotencyKey,
-        matricula: payload.matricula,
-        data: payload.data,
+        matricula: payload.matricula || '-',
+        data: payload.data || '-',
         workOrder: extractOsNumbersFromHandover(payload),
-        classification: 'NOVO',
+        classification: item.classification,
+        hadUncertainties: cleanUncertainties.length > 0,
+        uncertainties: cleanUncertainties,
         outcome: 'CRIADO',
         handoverId,
-        detail: item.resolvedByPcp
-          ? 'Criado como PENDENTE (revisado pelo PCP)'
-          : 'Criado como PENDENTE',
+        detail:
+          cleanUncertainties.length > 0
+            ? `Criado como PENDENTE com ${cleanUncertainties.length} incerteza(s) para validação do PCP`
+            : 'Criado como PENDENTE',
       });
     } catch (err) {
       failedCount += 1;
@@ -1766,7 +1917,9 @@ export async function importQualiArchiveHandovers(params: {
         matricula: item.draft.matricula || '-',
         data: item.draft.data || '-',
         workOrder: workOrderSummary,
-        classification: 'NOVO',
+        classification: item.classification,
+        hadUncertainties: item.uncertainties.length > 0,
+        uncertainties: item.uncertainties,
         outcome: 'FALHA_GRAVACAO',
         detail: `Falha ao gravar no banco: ${errMsg}`,
       });
@@ -1774,17 +1927,167 @@ export async function importQualiArchiveHandovers(params: {
   }
 
   return {
-    packageId: cleanPackageId,
-    schema: params.schema,
-    importedAtIso: new Date().toISOString(),
-    actorName: createdByName,
-    actorEmail: params.actor.email || authUser?.email || undefined,
-    totalInPackage: params.items.length,
-    createdCount,
-    duplicateCount,
-    uncertainSkippedCount,
-    errorCount,
-    failedCount,
-    entries,
+    ok: true,
+    receipt: {
+      packageId: cleanPackageId,
+      schema: parsed.schema,
+      importedAtIso: new Date().toISOString(),
+      actorName: createdByName,
+      actorEmail: params.actor.email || authUser?.email || undefined,
+      totalInPackage: parsed.items.length,
+      createdCount,
+      createdWithUncertaintiesCount,
+      duplicateCount,
+      errorCount,
+      failedCount,
+      entries,
+    },
+  };
+}
+
+function getFirestoreTimestampMillis(value: unknown): number {
+  if (!value || typeof value !== 'object') return 0;
+  const maybe = value as { toMillis?: () => number; seconds?: number };
+  if (typeof maybe.toMillis === 'function') {
+    return maybe.toMillis();
+  }
+  if (typeof maybe.seconds === 'number') {
+    return maybe.seconds * 1000;
+  }
+  return 0;
+}
+
+function formatPackageTimestampLabel(maxCreatedAtMs: number, records: HandoverRecord[]): string {
+  if (maxCreatedAtMs > 0) {
+    return new Date(maxCreatedAtMs).toLocaleString('pt-BR');
+  }
+  const firstDate = records.map((r) => r.data).find((d) => Boolean(d));
+  return firstDate || 'Data não registrada';
+}
+
+export async function getLastQualiArchiveImportPreview(): Promise<QualiArchiveRollbackPreview | null> {
+  const all = await fetchHandoversForIdempotencyCheck(2000);
+  const qaRecords = all.filter(
+    (h) => h.origemRegistro === 'QUALIARCHIVE' && Boolean(h.packageId && h.packageId.trim())
+  );
+  if (qaRecords.length === 0) return null;
+
+  const byPackage = new Map<string, { maxMs: number; records: HandoverRecord[] }>();
+  for (const rec of qaRecords) {
+    const pkgId = (rec.packageId || '').trim();
+    const ms = getFirestoreTimestampMillis(rec.createdAt);
+    const group = byPackage.get(pkgId);
+    if (!group) {
+      byPackage.set(pkgId, { maxMs: ms, records: [rec] });
+    } else {
+      group.records.push(rec);
+      if (ms > group.maxMs) group.maxMs = ms;
+    }
+  }
+
+  let latestPkgId = '';
+  let latestMs = -1;
+  let latestRecords: HandoverRecord[] = [];
+  for (const [pkgId, info] of byPackage.entries()) {
+    if (info.maxMs > latestMs) {
+      latestMs = info.maxMs;
+      latestPkgId = pkgId;
+      latestRecords = info.records;
+    }
+  }
+
+  if (!latestPkgId) return null;
+
+  const pendingCount = latestRecords.filter((r) => r.approvalStatus === 'PENDENTE').length;
+  const preservedNonPendingCount = latestRecords.length - pendingCount;
+
+  return {
+    packageId: latestPkgId,
+    importedAtIso: latestMs > 0 ? new Date(latestMs).toISOString() : '',
+    importedAtLabel: formatPackageTimestampLabel(latestMs, latestRecords),
+    pendingCount,
+    preservedNonPendingCount,
+    totalInPackage: latestRecords.length,
+  };
+}
+
+export async function deleteLastQualiArchiveImport(params: {
+  packageId: string;
+  actor: UserProfile;
+}): Promise<QualiArchiveRollbackReceipt> {
+  const authUser = auth.currentUser;
+  if (!authUser?.uid || (params.actor.role !== 'aprovador' && params.actor.role !== 'admin')) {
+    throw new Error('Apenas usuários PCP (aprovador ou admin) logados podem apagar a última importação.');
+  }
+
+  const targetPackageId = params.packageId.trim();
+  if (!targetPackageId) {
+    throw new Error('packageId inválido para exclusão.');
+  }
+
+  const all = await fetchHandoversForIdempotencyCheck(2000);
+  const packageRecords = all.filter(
+    (h) => h.origemRegistro === 'QUALIARCHIVE' && (h.packageId || '').trim() === targetPackageId
+  );
+
+  const maxMs = packageRecords.reduce(
+    (acc, rec) => Math.max(acc, getFirestoreTimestampMillis(rec.createdAt)),
+    0
+  );
+  const importedAtLabel = formatPackageTimestampLabel(maxMs, packageRecords);
+
+  const pendingTargets = packageRecords.filter(
+    (h) =>
+      h.origemRegistro === 'QUALIARCHIVE' &&
+      (h.packageId || '').trim() === targetPackageId &&
+      h.approvalStatus === 'PENDENTE'
+  );
+  const preservedNonPendingCount = packageRecords.length - pendingTargets.length;
+
+  const CHUNK_SIZE = 400;
+  const deletedIds: string[] = [];
+
+  try {
+    for (let i = 0; i < pendingTargets.length; i += CHUNK_SIZE) {
+      const slice = pendingTargets.slice(i, i + CHUNK_SIZE);
+      const batch = writeBatch(db);
+      for (const rec of slice) {
+        batch.delete(doc(db, 'handovers', rec.id));
+      }
+      await batch.commit();
+      deletedIds.push(...slice.map((r) => r.id));
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `handovers (pacote ${targetPackageId})`);
+  }
+
+  try {
+    for (let i = 0; i < deletedIds.length; i += CHUNK_SIZE) {
+      const slice = deletedIds.slice(i, i + CHUNK_SIZE);
+      const summaryBatch = writeBatch(db);
+      for (const id of slice) {
+        summaryBatch.delete(doc(db, 'publicHandoverSummaries', id));
+      }
+      await summaryBatch.commit();
+    }
+  } catch {
+    // Non-fatal public summary cleanup
+  }
+
+  const actorName =
+    sanitizeString(
+      params.actor.displayName || authUser.displayName || params.actor.email || 'PCP',
+      FIELD_LIMITS.personNameMax
+    ) || 'PCP';
+
+  return {
+    packageId: targetPackageId,
+    importedAtLabel,
+    deletedAtIso: new Date().toISOString(),
+    actorName,
+    actorEmail: params.actor.email || authUser.email || undefined,
+    deletedCount: deletedIds.length,
+    preservedNonPendingCount,
+    deletedIds,
   };
 }

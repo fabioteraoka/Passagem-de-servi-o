@@ -284,7 +284,7 @@ service cloud.firestore {
           'teamOvertimeMinutes', 'overtimeScheduleMinutes', 'overtimeMaintenanceMinutes',
           'additionalServices', 'arrInfo', 'depInfo', 'billable',
           'osReceived', 'maskReceived', 'pcpObs', 'reportSummaryOverride',
-          'origemRegistro', 'packageId', 'idempotencyKey', 'originalText'
+          'origemRegistro', 'packageId', 'idempotencyKey', 'originalText', 'importUncertainties'
         ])
         && (!('createdByUid' in d) || (d.createdByUid is string && d.createdByUid.size() <= 128))
         && (!('createdByName' in d) || (d.createdByName is string && d.createdByName.size() <= 100))
@@ -296,7 +296,8 @@ service cloud.firestore {
         && (!('origemRegistro' in d) || (d.origemRegistro is string && d.origemRegistro.size() <= 30))
         && (!('packageId' in d) || (d.packageId is string && d.packageId.size() <= 128))
         && (!('idempotencyKey' in d) || (d.idempotencyKey is string && d.idempotencyKey.size() <= 200))
-        && (!('originalText' in d) || (d.originalText is string && d.originalText.size() <= 10000));
+        && (!('originalText' in d) || (d.originalText is string && d.originalText.size() <= 10000))
+        && (!('importUncertainties' in d) || (d.importUncertainties is list && d.importUncertainties.size() <= 30));
     }
 
     function isValidAuditLog(d) {

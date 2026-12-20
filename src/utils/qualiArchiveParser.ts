@@ -14,7 +14,6 @@ import {
   computeDurationMinutes,
   formatMinutesToHHMM,
   HandoverDraft,
-  parseHHMM,
   parseOvertimeMinutes,
   sanitizeString,
 } from './handoverLogic';
@@ -26,11 +25,10 @@ export interface QualiArchivePreparedItem {
   idempotencyKey: string;
   originalText: string;
   classification: QualiArchiveItemClassification;
-  wasUncertain: boolean;
-  resolvedByPcp: boolean;
+  hadUncertainties: boolean;
+  uncertainties: string[];
   draft: HandoverDraft;
   reasons: string[];
-  uncertainFields: string[];
   duplicateInfo?: {
     matchedBy: 'IDEMPOTENCY_KEY' | 'OS_DATA_MATRICULA';
     matchedTarget: string;
@@ -48,8 +46,8 @@ export interface QualiArchivePackageParseResult {
   counts: {
     total: number;
     novo: number;
-    duplicado: number;
     incerto: number;
+    duplicado: number;
     erro: number;
   };
 }
@@ -205,11 +203,12 @@ function matchMechanicInCatalog(
   return { match: null, ambiguous: false };
 }
 
-function matchCheckType(rawCheck: string): string {
-  const norm = normalizeAscii(rawCheck);
-  if (!norm) return DEFAULT_CHECK_TYPES[0];
+function matchCheckTypeWithoutGuess(rawCheck: string): string {
+  const clean = asTrimmedString(rawCheck);
+  if (!clean) return '';
+  const norm = normalizeAscii(clean);
   const found = DEFAULT_CHECK_TYPES.find((c) => normalizeAscii(c) === norm);
-  return found || sanitizeString(rawCheck, FIELD_LIMITS.tipoCheckMax);
+  return found || sanitizeString(clean, FIELD_LIMITS.tipoCheckMax);
 }
 
 export function extractWorkOrdersForDedupe(fields: {
@@ -247,40 +246,6 @@ export function buildCompositeDedupeKeys(fields: {
   return wos.map((os) => `${os}::${cleanDate}::${cleanMat}`);
 }
 
-export function validateDraftForImportCreation(draft: HandoverDraft): string[] {
-  const errors: string[] = [];
-  const base = sanitizeString((draft.base || '').toUpperCase(), FIELD_LIMITS.baseMax);
-  const empresa = sanitizeString(draft.empresa || '', FIELD_LIMITS.empresaMax);
-  const matricula = sanitizeString((draft.matricula || '').toUpperCase(), FIELD_LIMITS.matriculaMax);
-  const data = sanitizeString(draft.data || '', 10);
-  const entrada = sanitizeString(draft.entradaReal || '', 5);
-  const saida = sanitizeString(draft.saidaReal || '', 5);
-  const teamNames = (draft.teamNames || []).map((n) => n.trim()).filter(Boolean);
-
-  if (base.length < 2) {
-    errors.push('Base operacional ausente ou inválida (mínimo 2 caracteres).');
-  }
-  if (empresa.length < 2) {
-    errors.push('Empresa / companhia aérea ausente ou inválida.');
-  }
-  if (matricula.length < 2 || !FIELD_LIMITS.matriculaPattern.test(matricula)) {
-    errors.push('Matrícula da aeronave inválida (use letras, números e hífen).');
-  }
-  if (!FIELD_LIMITS.datePattern.test(data) || !normalizeIsoDate(data)) {
-    errors.push('Data inválida (esperado AAAA-MM-DD).');
-  }
-  if (parseHHMM(entrada) === null || parseHHMM(saida) === null) {
-    errors.push('Entrada real e/ou Saída real inválidas (esperado HH:MM).');
-  }
-  if (teamNames.length === 0) {
-    errors.push('Equipe sem técnico selecionado.');
-  }
-  if (draft.combustivelKg < 0 || draft.combustivelKg > FIELD_LIMITS.combustivelMax) {
-    errors.push('Combustível (kg) fora da faixa permitida.');
-  }
-  return errors;
-}
-
 export function checkDuplicateAgainstSources(
   idempotencyKey: string,
   draft: HandoverDraft,
@@ -296,7 +261,7 @@ export function checkDuplicateAgainstSources(
     if (dbKeyMatch) {
       return {
         matchedBy: 'IDEMPOTENCY_KEY',
-        matchedTarget: `Registro existente (${dbKeyMatch.matricula} · ${dbKeyMatch.data} · ID ${dbKeyMatch.id})`,
+        matchedTarget: `Registro existente (${dbKeyMatch.matricula || 'sem matrícula'} · ${dbKeyMatch.data || 'sem data'} · ID ${dbKeyMatch.id})`,
       };
     }
 
@@ -374,7 +339,7 @@ export function validateAndPrepareQualiArchivePackage(
     exportedAt,
     packageErrors,
     items: [],
-    counts: { total: 0, novo: 0, duplicado: 0, incerto: 0, erro: 0 },
+    counts: { total: 0, novo: 0, incerto: 0, duplicado: 0, erro: 0 },
   });
 
   const trimmed = (rawJson || '').trim();
@@ -420,7 +385,7 @@ export function validateAndPrepareQualiArchivePackage(
   if (!rawItems) {
     packageErrors.push('Campo obrigatório "items" deve ser um array.');
   } else if (rawItems.length === 0) {
-    packageErrors.push('O array "items" do pacote está vazio. Nenhuma passagem para validar.');
+    packageErrors.push('O array "items" do pacote está vazio. Nenhuma passagem para importar.');
   }
 
   if (packageErrors.length > 0 || !rawItems) {
@@ -431,7 +396,7 @@ export function validateAndPrepareQualiArchivePackage(
   const priorNonErrorItems: { index: number; idempotencyKey: string; draft: HandoverDraft }[] = [];
 
   rawItems.forEach((rawEntry, index) => {
-    const baseDraft: HandoverDraft = {
+    const emptyDraft: HandoverDraft = {
       base: '',
       empresa: '',
       matricula: '',
@@ -443,7 +408,7 @@ export function validateAndPrepareQualiArchivePackage(
       posicao: '',
       combustivelKg: 0,
       decolagem: '',
-      tipoCheck: DEFAULT_CHECK_TYPES[0],
+      tipoCheck: '',
       wo1: '',
       wo1Obs: '',
       wo2: '',
@@ -455,7 +420,7 @@ export function validateAndPrepareQualiArchivePackage(
       entradaReal: '',
       saidaReal: '',
       releaseNum: '',
-      horaExtra: '00:00',
+      horaExtra: '',
       referencias: '',
       taskParabrisas: 'N/A',
       taskCalibragemRodas: 'N/A',
@@ -493,11 +458,10 @@ export function validateAndPrepareQualiArchivePackage(
         idempotencyKey: '',
         originalText: '',
         classification: 'ERRO',
-        wasUncertain: false,
-        resolvedByPcp: false,
-        draft: baseDraft,
+        hadUncertainties: false,
+        uncertainties: [],
+        draft: emptyDraft,
         reasons: ['Item não é um objeto JSON válido.'],
-        uncertainFields: [],
       });
       return;
     }
@@ -527,10 +491,10 @@ export function validateAndPrepareQualiArchivePackage(
 
     const errorReasons: string[] = [];
     const uncertainReasons: string[] = [];
-    const uncertainFields = new Set<string>();
 
+    // Structural errors (prevent creation and appear in receipt)
     if (!idempotencyKey) {
-      errorReasons.push('Campo obrigatório "idempotencyKey" ausente ou vazio.');
+      errorReasons.push('Campo estrutural obrigatório "idempotencyKey" ausente ou vazio.');
     } else if (idempotencyKey.length > FIELD_LIMITS.idempotencyKeyMax) {
       errorReasons.push(
         `Campo "idempotencyKey" excede ${FIELD_LIMITS.idempotencyKeyMax} caracteres.`
@@ -538,7 +502,7 @@ export function validateAndPrepareQualiArchivePackage(
     }
 
     if (!originalText) {
-      errorReasons.push('Campo obrigatório "originalText" (texto original) ausente ou vazio.');
+      errorReasons.push('Campo estrutural obrigatório "originalText" ausente ou vazio.');
     } else if (originalText.length > FIELD_LIMITS.originalTextMax) {
       errorReasons.push(
         `Campo "originalText" excede ${FIELD_LIMITS.originalTextMax} caracteres.`
@@ -548,21 +512,82 @@ export function validateAndPrepareQualiArchivePackage(
     const explicitStatus = normalizeAscii(asTrimmedString(item.status || item.classification));
     const explicitError = asTrimmedString(item.error || item.errorMessage || item.motivoErro);
     if (explicitStatus === 'ERRO' || explicitStatus === 'ERROR' || explicitError) {
-      errorReasons.push(explicitError || 'Item marcado com erro pelo pacote QualiArchive.');
+      errorReasons.push(explicitError || 'Item marcado com erro estrutural pelo pacote QualiArchive.');
     }
 
-    const rawBase = asTrimmedString(getField('base', 'aeroporto'));
-    const rawEmpresa = asTrimmedString(getField('empresa', 'companhia', 'company', 'airline'));
-    const rawMatricula = asTrimmedString(getField('matricula', 'prefixo', 'aircraft', 'tail')).toUpperCase();
-    const rawData = asTrimmedString(getField('data', 'date', 'dataTurno'));
-    const cleanData = normalizeIsoDate(rawData);
-    const rawEntrada = asTrimmedString(getField('entradaReal', 'entrada', 'startTime', 'inicio'));
-    const cleanEntrada = normalizeTimeHHMM(rawEntrada);
-    const rawSaida = asTrimmedString(getField('saidaReal', 'saida', 'endTime', 'fim'));
-    const cleanSaida = normalizeTimeHHMM(rawSaida);
+    const rawCombustivelValue = getField('combustivelKg', 'combustivel', 'fuelKg');
+    const rawCombustivel =
+      rawCombustivelValue !== undefined && rawCombustivelValue !== ''
+        ? Number(rawCombustivelValue)
+        : 0;
+    if (
+      !Number.isFinite(rawCombustivel) ||
+      rawCombustivel < 0 ||
+      rawCombustivel > FIELD_LIMITS.combustivelMax
+    ) {
+      errorReasons.push(
+        `Valor numérico inválido para "combustivelKg" (permitido 0 a ${FIELD_LIMITS.combustivelMax}).`
+      );
+    }
 
+    // Parse operational fields without guessing unread values ("campo não lido vazio sem chute")
+    const rawBase = asTrimmedString(getField('base', 'aeroporto'));
     const baseMatch = matchBaseInCatalog(rawBase, context.bases);
+    const resolvedBase = baseMatch ? baseMatch.code : '';
+    if (!rawBase) {
+      uncertainReasons.push('Base operacional não lida (mantida vazia).');
+    } else if (!baseMatch) {
+      uncertainReasons.push(`Base lida "${rawBase}" não encontrada no catálogo (mantida vazia).`);
+    }
+
+    const rawEmpresa = asTrimmedString(getField('empresa', 'companhia', 'company', 'airline'));
     const companyMatch = matchCompanyInCatalog(rawEmpresa, context.companies);
+    const resolvedEmpresa = companyMatch.match ? companyMatch.match.name : '';
+    if (!rawEmpresa) {
+      uncertainReasons.push('Empresa / companhia aérea não lida (mantida vazia).');
+    } else if (companyMatch.ambiguous || !companyMatch.match) {
+      uncertainReasons.push(
+        companyMatch.ambiguous
+          ? `Empresa "${rawEmpresa}" ambígua no catálogo (mantida vazia).`
+          : `Empresa "${rawEmpresa}" não localizada no catálogo (mantida vazia).`
+      );
+    }
+
+    const rawMatricula = asTrimmedString(getField('matricula', 'prefixo', 'aircraft', 'tail')).toUpperCase();
+    const isValidMatricula =
+      rawMatricula.length >= 2 &&
+      rawMatricula.length <= FIELD_LIMITS.matriculaMax &&
+      FIELD_LIMITS.matriculaPattern.test(rawMatricula);
+    const resolvedMatricula = isValidMatricula ? rawMatricula : '';
+    if (!rawMatricula) {
+      uncertainReasons.push('Matrícula da aeronave não lida (mantida vazia).');
+    } else if (!isValidMatricula) {
+      uncertainReasons.push(`Matrícula "${rawMatricula}" não reconhecida no padrão (mantida vazia).`);
+    }
+
+    const rawData = asTrimmedString(getField('data', 'date', 'dataTurno'));
+    const resolvedData = normalizeIsoDate(rawData);
+    if (!rawData) {
+      uncertainReasons.push('Data do turno não lida (mantida vazia).');
+    } else if (!resolvedData) {
+      uncertainReasons.push(`Data "${rawData}" não reconhecida no formato válido (mantida vazia).`);
+    }
+
+    const rawEntrada = asTrimmedString(getField('entradaReal', 'entrada', 'startTime', 'inicio'));
+    const resolvedEntrada = normalizeTimeHHMM(rawEntrada);
+    if (!rawEntrada) {
+      uncertainReasons.push('Horário de entrada não lido (mantido vazio).');
+    } else if (!resolvedEntrada) {
+      uncertainReasons.push(`Entrada "${rawEntrada}" não reconhecida como HH:MM (mantida vazia).`);
+    }
+
+    const rawSaida = asTrimmedString(getField('saidaReal', 'saida', 'endTime', 'fim'));
+    const resolvedSaida = normalizeTimeHHMM(rawSaida);
+    if (!rawSaida) {
+      uncertainReasons.push('Horário de saída não lido (mantido vazio).');
+    } else if (!resolvedSaida) {
+      uncertainReasons.push(`Saída "${rawSaida}" não reconhecida como HH:MM (mantida vazia).`);
+    }
 
     // Work orders
     let wo1 = asTrimmedString(getField('wo1', 'os', 'workOrder', 'ordemServico'));
@@ -609,7 +634,7 @@ export function validateAndPrepareQualiArchivePackage(
 
     const extraOs = asTrimmedString(getField('os', 'workOrder', 'ordemServico'));
 
-    // Mechanics matching against catalog (nomes somente do catálogo do sistema)
+    // Mechanics matching against catalog ("nomes só no sistema" -> no unregistered name guessing)
     const rawTeamNamesInput = Array.isArray(getField('teamNames'))
       ? (getField('teamNames') as unknown[]).map(asTrimmedString)
       : [];
@@ -617,9 +642,10 @@ export function validateAndPrepareQualiArchivePackage(
       ? (getField('teamCodes') as unknown[]).map(asTrimmedString)
       : [];
     const rawTeamOtInput = Array.isArray(getField('teamOvertimeMinutes'))
-      ? (getField('teamOvertimeMinutes') as unknown[]).map((v) => Math.max(0, Math.round(Number(v) || 0)))
+      ? (getField('teamOvertimeMinutes') as unknown[]).map((v) =>
+          Math.max(0, Math.round(Number(v) || 0))
+        )
       : [];
-
     const rawTeamObjects = Array.isArray(getField('team', 'equipe', 'mechanics', 'mecanicos'))
       ? (getField('team', 'equipe', 'mechanics', 'mecanicos') as unknown[])
       : null;
@@ -668,19 +694,17 @@ export function validateAndPrepareQualiArchivePackage(
           .join(' / ');
         uncertainReasons.push(
           mRes.ambiguous
-            ? `Mecânico ambíguo no catálogo: "${label}".`
-            : `Mecânico não encontrado no catálogo do sistema: "${label}".`
+            ? `Mecânico ambíguo no catálogo: "${label}" (não preenchido).`
+            : `Mecânico não encontrado no catálogo: "${label}" (não preenchido).`
         );
-        uncertainFields.add('equipe');
       }
     }
 
     if (matchedTeamNames.length === 0) {
-      uncertainReasons.push('Equipe sem mecânico confirmado no catálogo do sistema.');
-      uncertainFields.add('equipe');
+      uncertainReasons.push('Equipe sem mecânico identificado no catálogo (mantida vazia).');
     }
 
-    // Explicit uncertainty flags from QualiArchive package
+    // Package-level uncertainty declarations
     const rawConfidence =
       typeof item.confidence === 'number' && Number.isFinite(item.confidence)
         ? item.confidence
@@ -698,7 +722,9 @@ export function validateAndPrepareQualiArchivePackage(
       : Array.isArray(item.camposIncertos)
       ? item.camposIncertos.map(asTrimmedString).filter(Boolean)
       : [];
-    pkgUncertainFields.forEach((f) => uncertainFields.add(f));
+    if (pkgUncertainFields.length > 0) {
+      uncertainReasons.push(`Campos sinalizados como incertos: ${pkgUncertainFields.join(', ')}.`);
+    }
 
     const pkgWarnings = [
       ...(Array.isArray(item.warnings) ? item.warnings : []),
@@ -709,86 +735,12 @@ export function validateAndPrepareQualiArchivePackage(
       .filter(Boolean);
     pkgWarnings.forEach((w) => uncertainReasons.push(w));
 
-    if (isFlaggedUncertain && pkgWarnings.length === 0) {
+    if (isFlaggedUncertain && pkgWarnings.length === 0 && pkgUncertainFields.length === 0) {
       uncertainReasons.push(
         rawConfidence !== undefined
-          ? `Pacote sinalizou baixa confiança (${rawConfidence <= 1 ? Math.round(rawConfidence * 100) : Math.round(rawConfidence)}%) para revisão do PCP.`
-          : 'Item marcado como incerto pelo pacote QualiArchive.'
+          ? `Pacote sinalizou baixa confiança (${rawConfidence <= 1 ? Math.round(rawConfidence * 100) : Math.round(rawConfidence)}%) para verificação do PCP.`
+          : 'Item sinalizado como incerto pelo pacote QualiArchive.'
       );
-    }
-
-    // Catalog & field completeness checks
-    if (!rawBase) {
-      uncertainReasons.push('Base operacional não informada.');
-      uncertainFields.add('base');
-    } else if (!baseMatch) {
-      uncertainReasons.push(`Base "${rawBase}" não encontrada no catálogo de bases.`);
-      uncertainFields.add('base');
-    }
-
-    if (!rawEmpresa) {
-      uncertainReasons.push('Empresa / companhia aérea não informada.');
-      uncertainFields.add('empresa');
-    } else if (companyMatch.ambiguous || !companyMatch.match) {
-      uncertainReasons.push(
-        companyMatch.ambiguous
-          ? `Empresa "${rawEmpresa}" ambígua no catálogo.`
-          : `Empresa "${rawEmpresa}" não localizada no catálogo.`
-      );
-      uncertainFields.add('empresa');
-    }
-
-    if (!rawMatricula || !FIELD_LIMITS.matriculaPattern.test(rawMatricula) || rawMatricula.length < 2) {
-      if (isFlaggedUncertain || pkgUncertainFields.includes('matricula')) {
-        uncertainReasons.push(
-          rawMatricula
-            ? `Matrícula "${rawMatricula}" precisa de ajuste pelo PCP.`
-            : 'Matrícula da aeronave não identificada.'
-        );
-        uncertainFields.add('matricula');
-      } else {
-        errorReasons.push(
-          rawMatricula
-            ? `Matrícula inválida: "${rawMatricula}".`
-            : 'Campo obrigatório "matricula" ausente.'
-        );
-      }
-    }
-
-    if (!cleanData) {
-      if (isFlaggedUncertain || pkgUncertainFields.includes('data')) {
-        uncertainReasons.push(
-          rawData ? `Data "${rawData}" inválida ou incerta.` : 'Data do turno não identificada.'
-        );
-        uncertainFields.add('data');
-      } else {
-        errorReasons.push(
-          rawData ? `Data inválida: "${rawData}" (use AAAA-MM-DD).` : 'Campo obrigatório "data" ausente.'
-        );
-      }
-    }
-
-    if (!cleanEntrada || !cleanSaida) {
-      if (
-        isFlaggedUncertain ||
-        pkgUncertainFields.includes('entradaReal') ||
-        pkgUncertainFields.includes('saidaReal')
-      ) {
-        uncertainReasons.push('Horário de entrada e/ou saída precisa de confirmação do PCP.');
-        if (!cleanEntrada) uncertainFields.add('entradaReal');
-        if (!cleanSaida) uncertainFields.add('saidaReal');
-      } else {
-        errorReasons.push('Entrada real e/ou Saída real ausentes ou inválidas (use HH:MM).');
-      }
-    }
-
-    const rawCombustivel = Number(getField('combustivelKg', 'combustivel', 'fuelKg')) || 0;
-    if (
-      !Number.isFinite(rawCombustivel) ||
-      rawCombustivel < 0 ||
-      rawCombustivel > FIELD_LIMITS.combustivelMax
-    ) {
-      errorReasons.push(`Combustível (kg) fora dos limites (0 a ${FIELD_LIMITS.combustivelMax}).`);
     }
 
     const rawNextName = asTrimmedString(getField('nextResponsibleName', 'proximoResponsavel'));
@@ -797,20 +749,30 @@ export function validateAndPrepareQualiArchivePackage(
       rawNextName || rawNextCode
         ? matchMechanicInCatalog(rawNextName, rawNextCode, context.mechanics)
         : { match: null, ambiguous: false };
+    if ((rawNextName || rawNextCode) && !nextMatch.match) {
+      uncertainReasons.push(
+        `Responsável próximo turno não confirmado no catálogo: "${[rawNextName, rawNextCode].filter(Boolean).join(' / ')}" (mantido vazio).`
+      );
+    }
 
     const rawHoraExtra = asTrimmedString(getField('horaExtra', 'overtimeHHMM'));
-    const parsedOtMin = parseOvertimeMinutes(rawHoraExtra);
     const totalTeamOt = matchedTeamOt.reduce((acc, v) => acc + v, 0);
     const effectiveHoraExtra =
-      totalTeamOt > 0 ? formatMinutesToHHMM(totalTeamOt) : formatMinutesToHHMM(parsedOtMin);
+      totalTeamOt > 0
+        ? formatMinutesToHHMM(totalTeamOt)
+        : rawHoraExtra
+        ? formatMinutesToHHMM(parseOvertimeMinutes(rawHoraExtra))
+        : '';
+
+    const resolvedCheck = matchCheckTypeWithoutGuess(
+      asTrimmedString(getField('tipoCheck', 'check', 'checkType'))
+    );
 
     const draft: HandoverDraft = {
-      base: baseMatch ? baseMatch.code : sanitizeString(rawBase.toUpperCase(), FIELD_LIMITS.baseMax),
-      empresa: companyMatch.match
-        ? companyMatch.match.name
-        : sanitizeString(rawEmpresa, FIELD_LIMITS.empresaMax),
-      matricula: sanitizeString(rawMatricula, FIELD_LIMITS.matriculaMax),
-      data: cleanData,
+      base: resolvedBase,
+      empresa: resolvedEmpresa,
+      matricula: resolvedMatricula,
+      data: resolvedData,
       voo: sanitizeString(asTrimmedString(getField('voo', 'flight')).toUpperCase(), FIELD_LIMITS.vooMax),
       tipoAc: sanitizeString(
         asTrimmedString(getField('tipoAc', 'aircraftType', 'aeronave')).toUpperCase(),
@@ -830,7 +792,7 @@ export function validateAndPrepareQualiArchivePackage(
       ),
       combustivelKg: Math.max(0, Math.min(FIELD_LIMITS.combustivelMax, Math.round(rawCombustivel))),
       decolagem: sanitizeString(asTrimmedString(getField('decolagem', 'etd')), 10),
-      tipoCheck: matchCheckType(asTrimmedString(getField('tipoCheck', 'check', 'checkType'))),
+      tipoCheck: resolvedCheck,
       wo1: sanitizeString(wo1, FIELD_LIMITS.woMax),
       wo1Obs: sanitizeString(wo1Obs, FIELD_LIMITS.woObsMax),
       wo2: sanitizeString(wo2, FIELD_LIMITS.woMax),
@@ -839,9 +801,12 @@ export function validateAndPrepareQualiArchivePackage(
       wo3Obs: sanitizeString(wo3Obs, FIELD_LIMITS.woObsMax),
       wo4: sanitizeString(wo4, FIELD_LIMITS.woMax),
       wo4Obs: sanitizeString(wo4Obs, FIELD_LIMITS.woObsMax),
-      entradaReal: cleanEntrada,
-      saidaReal: cleanSaida,
-      releaseNum: sanitizeString(asTrimmedString(getField('releaseNum', 'release')), FIELD_LIMITS.releaseMax),
+      entradaReal: resolvedEntrada,
+      saidaReal: resolvedSaida,
+      releaseNum: sanitizeString(
+        asTrimmedString(getField('releaseNum', 'release')),
+        FIELD_LIMITS.releaseMax
+      ),
       horaExtra: effectiveHoraExtra,
       referencias: sanitizeString(
         asTrimmedString(getField('referencias', 'references')),
@@ -872,12 +837,8 @@ export function validateAndPrepareQualiArchivePackage(
         asTrimmedString(getField('whereStopped', 'ondeParou')),
         FIELD_LIMITS.whereStoppedMax
       ),
-      nextResponsibleName: nextMatch.match
-        ? nextMatch.match.name
-        : '',
-      nextResponsibleCodImp: nextMatch.match
-        ? nextMatch.match.codImp
-        : '',
+      nextResponsibleName: nextMatch.match ? nextMatch.match.name : '',
+      nextResponsibleCodImp: nextMatch.match ? nextMatch.match.codImp : '',
       teamNames: matchedTeamNames,
       teamCodes: matchedTeamCodes,
       teamOvertimeMinutes: matchedTeamOt,
@@ -905,7 +866,21 @@ export function validateAndPrepareQualiArchivePackage(
       ),
     };
 
-    // 1. Check Duplicates (always takes precedence over NOVO/INCERTO so reimporting = 0 creations)
+    if (errorReasons.length > 0) {
+      preparedItems.push({
+        index,
+        idempotencyKey,
+        originalText,
+        classification: 'ERRO',
+        hadUncertainties: false,
+        uncertainties: [],
+        draft,
+        reasons: errorReasons,
+        confidence: rawConfidence,
+      });
+      return;
+    }
+
     const duplicateInfo = checkDuplicateAgainstSources(
       idempotencyKey,
       draft,
@@ -914,37 +889,20 @@ export function validateAndPrepareQualiArchivePackage(
       extraOs
     );
 
-    if (errorReasons.length > 0) {
-      preparedItems.push({
-        index,
-        idempotencyKey,
-        originalText,
-        classification: 'ERRO',
-        wasUncertain: false,
-        resolvedByPcp: false,
-        draft,
-        reasons: errorReasons,
-        uncertainFields: Array.from(uncertainFields),
-        confidence: rawConfidence,
-      });
-      return;
-    }
-
     if (duplicateInfo) {
       preparedItems.push({
         index,
         idempotencyKey,
         originalText,
         classification: 'DUPLICADO',
-        wasUncertain: false,
-        resolvedByPcp: false,
+        hadUncertainties: false,
+        uncertainties: [],
         draft,
         reasons: [
           duplicateInfo.matchedBy === 'IDEMPOTENCY_KEY'
             ? `Duplicado por idempotencyKey: ${duplicateInfo.matchedTarget}`
             : `Duplicado por OS + data + matrícula: ${duplicateInfo.matchedTarget}`,
         ],
-        uncertainFields: Array.from(uncertainFields),
         duplicateInfo,
         confidence: rawConfidence,
       });
@@ -954,37 +912,28 @@ export function validateAndPrepareQualiArchivePackage(
     priorNonErrorItems.push({ index, idempotencyKey, draft });
 
     const dur = computeDurationMinutes(draft.entradaReal, draft.saidaReal);
-    if (dur === 0 && cleanEntrada && cleanSaida && !uncertainReasons.length) {
-      uncertainReasons.push('Entrada e Saída idênticas (duração 00:00). Confirme o horário.');
-      uncertainFields.add('saidaReal');
+    if (dur === 0 && resolvedEntrada && resolvedSaida) {
+      uncertainReasons.push('Entrada e Saída idênticas (duração 00:00).');
     }
 
-    if (uncertainReasons.length > 0) {
-      preparedItems.push({
-        index,
-        idempotencyKey,
-        originalText,
-        classification: 'INCERTO',
-        wasUncertain: true,
-        resolvedByPcp: false,
-        draft,
-        reasons: Array.from(new Set(uncertainReasons)),
-        uncertainFields: Array.from(uncertainFields),
-        confidence: rawConfidence,
-      });
-      return;
-    }
+    const dedupedUncertainties = Array.from(new Set(uncertainReasons))
+      .map((u) => sanitizeString(u, 400))
+      .filter(Boolean)
+      .slice(0, 30);
+
+    const hasUncertainties = dedupedUncertainties.length > 0;
 
     preparedItems.push({
       index,
       idempotencyKey,
       originalText,
-      classification: 'NOVO',
-      wasUncertain: false,
-      resolvedByPcp: false,
+      classification: hasUncertainties ? 'INCERTO' : 'NOVO',
+      hadUncertainties: hasUncertainties,
+      uncertainties: dedupedUncertainties,
       draft,
-      reasons: ['Pronto para importação como PENDENTE.'],
-      uncertainFields: [],
+      reasons: hasUncertainties
+        ? dedupedUncertainties
+        : ['Importado diretamente como PENDENTE.'],
       confidence: rawConfidence,
     });
   });
@@ -992,8 +941,8 @@ export function validateAndPrepareQualiArchivePackage(
   const counts = {
     total: preparedItems.length,
     novo: preparedItems.filter((i) => i.classification === 'NOVO').length,
-    duplicado: preparedItems.filter((i) => i.classification === 'DUPLICADO').length,
     incerto: preparedItems.filter((i) => i.classification === 'INCERTO').length,
+    duplicado: preparedItems.filter((i) => i.classification === 'DUPLICADO').length,
     erro: preparedItems.filter((i) => i.classification === 'ERRO').length,
   };
 
@@ -1005,38 +954,5 @@ export function validateAndPrepareQualiArchivePackage(
     packageErrors: [],
     items: preparedItems,
     counts,
-  };
-}
-
-export function revalidateEditedQualiArchiveItem(
-  item: QualiArchivePreparedItem,
-  editedDraft: HandoverDraft,
-  existingHandovers: HandoverRecord[],
-  allItems: QualiArchivePreparedItem[]
-): {
-  canPromoteToNovo: boolean;
-  duplicateInfo?: QualiArchivePreparedItem['duplicateInfo'];
-  validationErrors: string[];
-} {
-  const otherItems = allItems
-    .filter((other) => other.index !== item.index && other.classification !== 'ERRO')
-    .map((other) => ({
-      index: other.index,
-      idempotencyKey: other.idempotencyKey,
-      draft: other.draft,
-    }));
-
-  const duplicateInfo = checkDuplicateAgainstSources(
-    item.idempotencyKey,
-    editedDraft,
-    existingHandovers,
-    otherItems
-  );
-  const validationErrors = validateDraftForImportCreation(editedDraft);
-
-  return {
-    canPromoteToNovo: !duplicateInfo && validationErrors.length === 0,
-    duplicateInfo,
-    validationErrors,
   };
 }
