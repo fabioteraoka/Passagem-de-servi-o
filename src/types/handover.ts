@@ -194,6 +194,94 @@ export interface QualiArchiveRollbackReceipt {
   deletedIds: string[];
 }
 
+export type QualiArchivePackageSyncStatus =
+  | 'IMPORTADO'
+  | 'DUPLICADO_PACOTE'
+  | 'BASELINE_IGNORADO'
+  | 'ERRO';
+
+export interface QualiArchiveDrivePackageRecord {
+  id: string;
+  driveFileId: string;
+  fileName: string;
+  driveModifiedTime: string;
+  packageId: string;
+  formatOrSchema: string;
+  generatedAt?: string;
+  source?: string;
+  recordCount: number;
+  status: QualiArchivePackageSyncStatus;
+  newCount: number;
+  uncertainCount: number;
+  duplicateCount: number;
+  errorCount: number;
+  failedCount: number;
+  processedAtIso: string;
+  actorName: string;
+  errorSummary?: string;
+  errors?: string[];
+  isBaseline?: boolean;
+  receiptText?: string;
+}
+
+export interface QualiArchiveSyncState {
+  lastReadAtIso: string;
+  lastScanStatus: 'OK' | 'ERRO' | 'NAO_CONFIGURADO' | 'NUNCA';
+  lastError: string;
+  baselineInitialized: boolean;
+  baselineConfirmedCumulative: boolean;
+  baselinePackageId: string;
+  processedFileIds: string[];
+  totalPackagesImported: number;
+  totalPackagesDuplicated: number;
+  totalPackagesErrors: number;
+  totalNewRecords: number;
+  totalDuplicateRecords: number;
+  totalErrorRecords: number;
+  updatedAtIso: string;
+  updatedByName: string;
+}
+
+export interface QualiArchiveDriveFileSummary {
+  fileId: string;
+  name: string;
+  modifiedTime: string;
+  createdTime?: string;
+  size?: number;
+}
+
+export interface QualiArchiveDrivePackagePayload extends QualiArchiveDriveFileSummary {
+  rawJson: string;
+  readError?: string;
+}
+
+export interface QualiArchiveCumulativeAnalysis {
+  isCumulativeConfirmed: boolean;
+  newestFileId: string;
+  newestPackageId: string;
+  baselineFileIds: string[];
+  details: string[];
+}
+
+export interface QualiArchiveSyncRunSummary {
+  executedAtIso: string;
+  driveFilesFound: number;
+  baselineInitializedNow: boolean;
+  baselineConfirmedCumulative: boolean;
+  baselineSkippedCount: number;
+  packagesImported: number;
+  packagesDuplicated: number;
+  packagesErrored: number;
+  recordsCreated: number;
+  recordsCreatedWithUncertainties: number;
+  recordsDuplicated: number;
+  recordsErrored: number;
+  recordsFailed: number;
+  messages: string[];
+  packageResults: QualiArchiveDrivePackageRecord[];
+}
+
+
 export interface PublicHandoverSummary {
   id: string;
   handoverId: string;

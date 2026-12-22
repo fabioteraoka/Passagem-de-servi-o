@@ -405,6 +405,72 @@ service cloud.firestore {
         && d.updatedAt is timestamp;
     }
 
+    function isValidQualiArchiveSyncState(d) {
+      return d.keys().hasAll([
+        'lastReadAtIso', 'lastScanStatus', 'lastError',
+        'baselineInitialized', 'baselineConfirmedCumulative', 'baselinePackageId',
+        'processedFileIds', 'totalPackagesImported', 'totalPackagesDuplicated',
+        'totalPackagesErrors', 'totalNewRecords', 'totalDuplicateRecords',
+        'totalErrorRecords', 'updatedAtIso', 'updatedByName', 'updatedAt'
+      ]) && d.keys().hasOnly([
+        'lastReadAtIso', 'lastScanStatus', 'lastError',
+        'baselineInitialized', 'baselineConfirmedCumulative', 'baselinePackageId',
+        'processedFileIds', 'totalPackagesImported', 'totalPackagesDuplicated',
+        'totalPackagesErrors', 'totalNewRecords', 'totalDuplicateRecords',
+        'totalErrorRecords', 'updatedAtIso', 'updatedByName', 'updatedAt'
+      ])
+      && d.lastReadAtIso is string && d.lastReadAtIso.size() <= 40
+      && d.lastScanStatus in ['OK', 'ERRO', 'NAO_CONFIGURADO', 'NUNCA']
+      && d.lastError is string && d.lastError.size() <= 1500
+      && d.baselineInitialized is bool
+      && d.baselineConfirmedCumulative is bool
+      && d.baselinePackageId is string && d.baselinePackageId.size() <= 128
+      && d.processedFileIds is list && d.processedFileIds.size() <= 2000
+      && d.totalPackagesImported is int && d.totalPackagesImported >= 0
+      && d.totalPackagesDuplicated is int && d.totalPackagesDuplicated >= 0
+      && d.totalPackagesErrors is int && d.totalPackagesErrors >= 0
+      && d.totalNewRecords is int && d.totalNewRecords >= 0
+      && d.totalDuplicateRecords is int && d.totalDuplicateRecords >= 0
+      && d.totalErrorRecords is int && d.totalErrorRecords >= 0
+      && d.updatedAtIso is string && d.updatedAtIso.size() <= 40
+      && d.updatedByName is string && d.updatedByName.size() <= 100
+      && d.updatedAt is timestamp;
+    }
+
+    function isValidQualiArchiveDrivePackage(d) {
+      return d.keys().hasAll([
+        'driveFileId', 'fileName', 'driveModifiedTime', 'packageId', 'formatOrSchema',
+        'recordCount', 'status', 'newCount', 'uncertainCount', 'duplicateCount',
+        'errorCount', 'failedCount', 'processedAtIso', 'actorName', 'updatedAt'
+      ]) && d.keys().hasOnly([
+        'driveFileId', 'fileName', 'driveModifiedTime', 'packageId', 'formatOrSchema',
+        'generatedAt', 'source', 'recordCount', 'status', 'newCount', 'uncertainCount',
+        'duplicateCount', 'errorCount', 'failedCount', 'processedAtIso', 'actorName',
+        'errorSummary', 'errors', 'isBaseline', 'receiptText', 'updatedAt'
+      ])
+      && d.driveFileId is string && d.driveFileId.size() >= 1 && d.driveFileId.size() <= 200
+      && d.fileName is string && d.fileName.size() <= 255
+      && d.driveModifiedTime is string && d.driveModifiedTime.size() <= 40
+      && d.packageId is string && d.packageId.size() <= 128
+      && d.formatOrSchema is string && d.formatOrSchema.size() <= 64
+      && (!('generatedAt' in d) || (d.generatedAt is string && d.generatedAt.size() <= 40))
+      && (!('source' in d) || (d.source is string && d.source.size() <= 200))
+      && d.recordCount is int && d.recordCount >= 0
+      && d.status in ['IMPORTADO', 'DUPLICADO_PACOTE', 'BASELINE_IGNORADO', 'ERRO']
+      && d.newCount is int && d.newCount >= 0
+      && d.uncertainCount is int && d.uncertainCount >= 0
+      && d.duplicateCount is int && d.duplicateCount >= 0
+      && d.errorCount is int && d.errorCount >= 0
+      && d.failedCount is int && d.failedCount >= 0
+      && d.processedAtIso is string && d.processedAtIso.size() <= 40
+      && d.actorName is string && d.actorName.size() <= 100
+      && (!('errorSummary' in d) || (d.errorSummary is string && d.errorSummary.size() <= 1000))
+      && (!('errors' in d) || (d.errors is list && d.errors.size() <= 30))
+      && (!('isBaseline' in d) || d.isBaseline is bool)
+      && (!('receiptText' in d) || (d.receiptText is string && d.receiptText.size() <= 12000))
+      && d.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. Operational User Profiles (no PII)
@@ -627,6 +693,26 @@ service cloud.firestore {
         && incoming().updatedAt == request.time;
 
       allow delete: if isValidId(adjustmentId) && isVerifiedSignedIn();
+    }
+
+    // 9. QualiArchive Google Drive Sync State (PCP approver / admin only)
+    match /qualiArchiveSyncState/{stateId} {
+      allow get, list: if isApprover();
+      allow create, update: if isValidId(stateId)
+        && isApprover()
+        && isValidQualiArchiveSyncState(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(stateId) && isAdmin();
+    }
+
+    // 10. QualiArchive Google Drive Processed Packages & Error Log (PCP approver / admin only)
+    match /qualiArchivePackages/{pkgDocId} {
+      allow get, list: if isApprover();
+      allow create, update: if isValidId(pkgDocId)
+        && isApprover()
+        && isValidQualiArchiveDrivePackage(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(pkgDocId) && isAdmin();
     }
   }
 }

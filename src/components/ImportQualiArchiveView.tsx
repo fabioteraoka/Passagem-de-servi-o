@@ -27,6 +27,7 @@ import {
   importQualiArchiveHandovers,
 } from '../services/firestoreService';
 import { QUALIARCHIVE_SCHEMA_VERSION } from '../utils/qualiArchiveParser';
+import { QualiArchiveDrivePanel } from './QualiArchiveDrivePanel';
 
 interface ImportQualiArchiveViewProps {
   currentUser: UserProfile;
@@ -228,6 +229,16 @@ export const ImportQualiArchiveView: React.FC<ImportQualiArchiveViewProps> = ({
 
   return (
     <div className="space-y-6 pb-20 lg:pb-6">
+      <QualiArchiveDrivePanel
+        currentUser={currentUser}
+        bases={bases}
+        companies={companies}
+        mechanics={mechanics}
+        onSyncImported={() => {
+          setRollbackNotice(null);
+        }}
+      />
+
       <div className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
           <div className="space-y-1">
@@ -301,7 +312,7 @@ export const ImportQualiArchiveView: React.FC<ImportQualiArchiveViewProps> = ({
             onChange={(e) => setRawJson(e.target.value)}
             rows={8}
             spellCheck={false}
-            placeholder={`{\n  "schema": "${QUALIARCHIVE_SCHEMA_VERSION}",\n  "packageId": "pkg_2026_05_01_001",\n  "items": [ ... ]\n}`}
+            placeholder={`{\n  "format": "${QUALIARCHIVE_SCHEMA_VERSION}",\n  "packageId": "pkg_2026_05_01_001",\n  "count": 1,\n  "records": [ { "idempotencyKey": "...", "status": "PENDENTE_ENVIO", "normalized": { ... }, "rawText": "..." } ]\n}`}
             className="w-full px-3.5 py-3 bg-slate-50 border border-slate-300 rounded-xl font-mono text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#0F4C81] focus:bg-white"
           />
         </div>

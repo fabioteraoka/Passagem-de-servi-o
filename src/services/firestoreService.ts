@@ -28,10 +28,14 @@ import {
   MechanicItem,
   PendingInvite,
   PublicHandoverSummary,
+  QualiArchiveDrivePackagePayload,
+  QualiArchiveDrivePackageRecord,
   QualiArchiveImportReceipt,
   QualiArchiveImportReceiptEntry,
   QualiArchiveRollbackPreview,
   QualiArchiveRollbackReceipt,
+  QualiArchiveSyncRunSummary,
+  QualiArchiveSyncState,
   ServiceStage,
   TaskStatus,
   TimeSheetAdjustment,
@@ -53,7 +57,9 @@ import {
   summarizeAuditIssues,
 } from '../utils/handoverLogic';
 import {
+  analyzeCumulativeQualiArchivePackages,
   checkDuplicateAgainstSources,
+  extractPackageKeysForCumulativeCheck,
   validateAndPrepareQualiArchivePackage,
 } from '../utils/qualiArchiveParser';
 
@@ -1707,6 +1713,7 @@ export async function importQualiArchiveHandovers(params: {
   companies: CompanyItem[];
   mechanics: MechanicItem[];
   actor: UserProfile;
+  existingPackageIds?: string[];
 }): Promise<
   | { ok: false; packageErrors: string[] }
   | { ok: true; receipt: QualiArchiveImportReceipt }
@@ -1725,6 +1732,7 @@ export async function importQualiArchiveHandovers(params: {
     bases: params.bases,
     companies: params.companies,
     mechanics: params.mechanics,
+    existingPackageIds: params.existingPackageIds,
   });
 
   if (!parsed.isPackageValid) {
@@ -2091,3 +2099,552 @@ export async function deleteLastQualiArchiveImport(params: {
     deletedIds,
   };
 }
+
+const QUALIARCHIVE_SYNC_STATE_DOC_ID = 'drive_default';
+
+export function getDefaultQualiArchiveSyncState(): QualiArchiveSyncState {
+  return {
+    lastReadAtIso: '',
+    lastScanStatus: 'NUNCA',
+    lastError: '',
+    baselineInitialized: false,
+    baselineConfirmedCumulative: false,
+    baselinePackageId: '',
+    processedFileIds: [],
+    totalPackagesImported: 0,
+    totalPackagesDuplicated: 0,
+    totalPackagesErrors: 0,
+    totalNewRecords: 0,
+    totalDuplicateRecords: 0,
+    totalErrorRecords: 0,
+    updatedAtIso: '',
+    updatedByName: '',
+  };
+}
+
+function toSafePackageDocId(driveFileId: string): string {
+  const clean = (driveFileId || '').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 118);
+  return `drv_${clean || 'unknown'}`;
+}
+
+export async function fetchQualiArchiveSyncState(): Promise<QualiArchiveSyncState> {
+  try {
+    const snap = await getDoc(doc(db, 'qualiArchiveSyncState', QUALIARCHIVE_SYNC_STATE_DOC_ID));
+    if (!snap.exists()) {
+      return getDefaultQualiArchiveSyncState();
+    }
+    const d = snap.data() as Record<string, unknown>;
+    return {
+      lastReadAtIso: typeof d.lastReadAtIso === 'string' ? d.lastReadAtIso : '',
+      lastScanStatus:
+        d.lastScanStatus === 'OK' ||
+        d.lastScanStatus === 'ERRO' ||
+        d.lastScanStatus === 'NAO_CONFIGURADO'
+          ? d.lastScanStatus
+          : 'NUNCA',
+      lastError: typeof d.lastError === 'string' ? d.lastError : '',
+      baselineInitialized: Boolean(d.baselineInitialized),
+      baselineConfirmedCumulative: Boolean(d.baselineConfirmedCumulative),
+      baselinePackageId: typeof d.baselinePackageId === 'string' ? d.baselinePackageId : '',
+      processedFileIds: Array.isArray(d.processedFileIds)
+        ? d.processedFileIds.filter((v): v is string => typeof v === 'string')
+        : [],
+      totalPackagesImported: Number(d.totalPackagesImported) || 0,
+      totalPackagesDuplicated: Number(d.totalPackagesDuplicated) || 0,
+      totalPackagesErrors: Number(d.totalPackagesErrors) || 0,
+      totalNewRecords: Number(d.totalNewRecords) || 0,
+      totalDuplicateRecords: Number(d.totalDuplicateRecords) || 0,
+      totalErrorRecords: Number(d.totalErrorRecords) || 0,
+      updatedAtIso: typeof d.updatedAtIso === 'string' ? d.updatedAtIso : '',
+      updatedByName: typeof d.updatedByName === 'string' ? d.updatedByName : '',
+    };
+  } catch {
+    return getDefaultQualiArchiveSyncState();
+  }
+}
+
+export async function fetchQualiArchivePackages(
+  maxDocs = 150
+): Promise<QualiArchiveDrivePackageRecord[]> {
+  try {
+    const q = query(collection(db, 'qualiArchivePackages'), limit(maxDocs));
+    const snap = await getDocs(q);
+    const items: QualiArchiveDrivePackageRecord[] = [];
+    snap.forEach((docSnap) => {
+      const d = docSnap.data() as Record<string, unknown>;
+      items.push({
+        id: docSnap.id,
+        driveFileId: typeof d.driveFileId === 'string' ? d.driveFileId : '',
+        fileName: typeof d.fileName === 'string' ? d.fileName : '',
+        driveModifiedTime: typeof d.driveModifiedTime === 'string' ? d.driveModifiedTime : '',
+        packageId: typeof d.packageId === 'string' ? d.packageId : '',
+        formatOrSchema: typeof d.formatOrSchema === 'string' ? d.formatOrSchema : '',
+        generatedAt: typeof d.generatedAt === 'string' ? d.generatedAt : undefined,
+        source: typeof d.source === 'string' ? d.source : undefined,
+        recordCount: Number(d.recordCount) || 0,
+        status:
+          d.status === 'IMPORTADO' ||
+          d.status === 'DUPLICADO_PACOTE' ||
+          d.status === 'BASELINE_IGNORADO'
+            ? d.status
+            : 'ERRO',
+        newCount: Number(d.newCount) || 0,
+        uncertainCount: Number(d.uncertainCount) || 0,
+        duplicateCount: Number(d.duplicateCount) || 0,
+        errorCount: Number(d.errorCount) || 0,
+        failedCount: Number(d.failedCount) || 0,
+        processedAtIso: typeof d.processedAtIso === 'string' ? d.processedAtIso : '',
+        actorName: typeof d.actorName === 'string' ? d.actorName : '',
+        errorSummary: typeof d.errorSummary === 'string' ? d.errorSummary : undefined,
+        errors: Array.isArray(d.errors)
+          ? d.errors.filter((v): v is string => typeof v === 'string')
+          : undefined,
+        isBaseline: Boolean(d.isBaseline),
+        receiptText: typeof d.receiptText === 'string' ? d.receiptText : undefined,
+      });
+    });
+    items.sort((a, b) => (b.processedAtIso || '').localeCompare(a.processedAtIso || ''));
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+export async function saveQualiArchiveSyncState(state: QualiArchiveSyncState): Promise<void> {
+  const payload = {
+    lastReadAtIso: sanitizeString(state.lastReadAtIso, 40),
+    lastScanStatus: state.lastScanStatus,
+    lastError: sanitizeString(state.lastError, 1500),
+    baselineInitialized: Boolean(state.baselineInitialized),
+    baselineConfirmedCumulative: Boolean(state.baselineConfirmedCumulative),
+    baselinePackageId: sanitizeString(state.baselinePackageId, 128),
+    processedFileIds: Array.from(new Set(state.processedFileIds))
+      .map((s) => sanitizeString(s, 200))
+      .filter(Boolean)
+      .slice(-2000),
+    totalPackagesImported: Math.max(0, Math.round(state.totalPackagesImported || 0)),
+    totalPackagesDuplicated: Math.max(0, Math.round(state.totalPackagesDuplicated || 0)),
+    totalPackagesErrors: Math.max(0, Math.round(state.totalPackagesErrors || 0)),
+    totalNewRecords: Math.max(0, Math.round(state.totalNewRecords || 0)),
+    totalDuplicateRecords: Math.max(0, Math.round(state.totalDuplicateRecords || 0)),
+    totalErrorRecords: Math.max(0, Math.round(state.totalErrorRecords || 0)),
+    updatedAtIso: sanitizeString(state.updatedAtIso, 40),
+    updatedByName: sanitizeString(state.updatedByName, 100),
+    updatedAt: serverTimestamp(),
+  };
+  await setDoc(doc(db, 'qualiArchiveSyncState', QUALIARCHIVE_SYNC_STATE_DOC_ID), payload);
+}
+
+export async function saveQualiArchivePackageRecord(
+  rec: QualiArchiveDrivePackageRecord
+): Promise<void> {
+  const docId = toSafePackageDocId(rec.driveFileId);
+  const payload: Record<string, unknown> = {
+    driveFileId: sanitizeString(rec.driveFileId, 200),
+    fileName: sanitizeString(rec.fileName, 255),
+    driveModifiedTime: sanitizeString(rec.driveModifiedTime, 40),
+    packageId: sanitizeString(rec.packageId, 128),
+    formatOrSchema: sanitizeString(rec.formatOrSchema, 64),
+    recordCount: Math.max(0, Math.round(rec.recordCount || 0)),
+    status: rec.status,
+    newCount: Math.max(0, Math.round(rec.newCount || 0)),
+    uncertainCount: Math.max(0, Math.round(rec.uncertainCount || 0)),
+    duplicateCount: Math.max(0, Math.round(rec.duplicateCount || 0)),
+    errorCount: Math.max(0, Math.round(rec.errorCount || 0)),
+    failedCount: Math.max(0, Math.round(rec.failedCount || 0)),
+    processedAtIso: sanitizeString(rec.processedAtIso, 40),
+    actorName: sanitizeString(rec.actorName, 100),
+    updatedAt: serverTimestamp(),
+  };
+  if (rec.generatedAt) payload.generatedAt = sanitizeString(rec.generatedAt, 40);
+  if (rec.source) payload.source = sanitizeString(rec.source, 200);
+  if (rec.errorSummary) payload.errorSummary = sanitizeString(rec.errorSummary, 1000);
+  if (rec.errors && rec.errors.length > 0) {
+    payload.errors = rec.errors.map((e) => sanitizeString(e, 500)).filter(Boolean).slice(0, 30);
+  }
+  if (rec.isBaseline !== undefined) payload.isBaseline = Boolean(rec.isBaseline);
+  if (rec.receiptText) payload.receiptText = sanitizeString(rec.receiptText, 12000);
+
+  await setDoc(doc(db, 'qualiArchivePackages', docId), payload);
+}
+
+function buildDrivePackageReceiptText(
+  pkg: { fileName: string; packageId: string; processedAtIso: string; actorName: string },
+  receipt: QualiArchiveImportReceipt
+): string {
+  const lines: string[] = [
+    'RECIBO DE IMPORTAÇÃO AUTOMÁTICA (DRIVE) — QUALIARCHIVE',
+    `Arquivo Drive: ${pkg.fileName}`,
+    `Pacote ID: ${receipt.packageId}`,
+    `Formato/Schema: ${receipt.schema}`,
+    `Data/Hora (UTC): ${pkg.processedAtIso}`,
+    `Responsável PCP: ${pkg.actorName}`,
+    `Resumo: Total=${receipt.totalInPackage} | Novos(PENDENTE)=${receipt.createdCount} (c/ incertezas=${receipt.createdWithUncertaintiesCount}) | Duplicados=${receipt.duplicateCount} | Erros=${receipt.errorCount} | Falhas=${receipt.failedCount}`,
+  ];
+  for (const entry of receipt.entries.slice(0, 50)) {
+    lines.push(
+      `#${entry.index + 1} | ${entry.outcome} | Key=${entry.idempotencyKey || '-'} | ${entry.data} | ${entry.matricula} | OS=${entry.workOrder} | ${entry.detail}`
+    );
+  }
+  return lines.join('\n');
+}
+
+function buildDrivePackageErrorText(
+  fileName: string,
+  driveFileId: string,
+  processedAtIso: string,
+  errors: string[]
+): string {
+  return [
+    'ERRO DE PACOTE QUALIARCHIVE (DRIVE)',
+    `Arquivo: ${fileName}`,
+    `Drive File ID: ${driveFileId}`,
+    `Data/Hora (UTC): ${processedAtIso}`,
+    'Erros:',
+    ...errors.map((e) => `- ${e}`),
+  ].join('\n');
+}
+
+export async function runQualiArchiveDriveSync(params: {
+  bases: BaseItem[];
+  companies: CompanyItem[];
+  mechanics: MechanicItem[];
+  actor: UserProfile;
+}): Promise<QualiArchiveSyncRunSummary> {
+  const authUser = auth.currentUser;
+  if (!authUser || (params.actor.role !== 'aprovador' && params.actor.role !== 'admin')) {
+    throw new Error('Apenas usuários PCP (aprovador ou admin) logados podem executar a leitura do Drive.');
+  }
+
+  const actorName =
+    sanitizeString(params.actor.displayName || authUser.displayName || params.actor.email || 'PCP', 100) ||
+    'PCP';
+  const executedAtIso = new Date().toISOString();
+
+  const currentState = await fetchQualiArchiveSyncState();
+  const existingPackageDocs = await fetchQualiArchivePackages(200);
+  const processedSet = new Set<string>(currentState.processedFileIds);
+  for (const d of existingPackageDocs) {
+    if (d.driveFileId && d.status !== 'ERRO') {
+      processedSet.add(d.driveFileId);
+    }
+  }
+
+  const summary: QualiArchiveSyncRunSummary = {
+    executedAtIso,
+    driveFilesFound: 0,
+    baselineInitializedNow: false,
+    baselineConfirmedCumulative: currentState.baselineConfirmedCumulative,
+    baselineSkippedCount: 0,
+    packagesImported: 0,
+    packagesDuplicated: 0,
+    packagesErrored: 0,
+    recordsCreated: 0,
+    recordsCreatedWithUncertainties: 0,
+    recordsDuplicated: 0,
+    recordsErrored: 0,
+    recordsFailed: 0,
+    messages: [],
+    packageResults: [],
+  };
+
+  let idToken = '';
+  try {
+    idToken = await authUser.getIdToken();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Falha ao obter token de autenticação.';
+    await saveQualiArchiveSyncState({
+      ...currentState,
+      lastReadAtIso: executedAtIso,
+      lastScanStatus: 'ERRO',
+      lastError: msg,
+      updatedAtIso: executedAtIso,
+      updatedByName: actorName,
+    });
+    throw new Error(msg);
+  }
+
+  let responseData: {
+    ok: boolean;
+    configured?: boolean;
+    error?: string;
+    totalFilesInFolder?: number;
+    packages?: QualiArchiveDrivePackagePayload[];
+  };
+
+  try {
+    const res = await fetch('/api/qualiarchive/drive-packages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({
+        knownProcessedFileIds: Array.from(processedSet),
+      }),
+    });
+    responseData = (await res.json()) as typeof responseData;
+    if (!res.ok || !responseData.ok) {
+      const scanStatus = responseData.configured === false ? 'NAO_CONFIGURADO' : 'ERRO';
+      const errMsg = responseData.error || `Erro HTTP ${res.status} ao consultar Google Drive.`;
+      await saveQualiArchiveSyncState({
+        ...currentState,
+        lastReadAtIso: executedAtIso,
+        lastScanStatus: scanStatus,
+        lastError: errMsg,
+        updatedAtIso: executedAtIso,
+        updatedByName: actorName,
+      });
+      summary.messages.push(errMsg);
+      return summary;
+    }
+  } catch (err) {
+    const errMsg =
+      err instanceof Error ? err.message : 'Falha de rede ao consultar o endpoint do Google Drive.';
+    await saveQualiArchiveSyncState({
+      ...currentState,
+      lastReadAtIso: executedAtIso,
+      lastScanStatus: 'ERRO',
+      lastError: errMsg,
+      updatedAtIso: executedAtIso,
+      updatedByName: actorName,
+    });
+    summary.messages.push(errMsg);
+    return summary;
+  }
+
+  const packages = Array.isArray(responseData.packages) ? responseData.packages : [];
+  summary.driveFilesFound = responseData.totalFilesInFolder ?? packages.length;
+
+  // Separate unreadable Drive files from readable payloads
+  const unreadable = packages.filter((p) => Boolean(p.readError));
+  const readable = packages.filter((p) => !p.readError);
+
+  // Determine order & baseline on first run
+  let nextBaselineInitialized = currentState.baselineInitialized;
+  let nextBaselineConfirmedCumulative = currentState.baselineConfirmedCumulative;
+  let nextBaselinePackageId = currentState.baselinePackageId;
+  let toProcessQueue: QualiArchiveDrivePackagePayload[] = readable;
+
+  if (!currentState.baselineInitialized && readable.length > 0) {
+    const analysis = analyzeCumulativeQualiArchivePackages(
+      readable.map((p) => ({
+        fileId: p.fileId,
+        fileName: p.name,
+        modifiedTime: p.modifiedTime,
+        rawJson: p.rawJson,
+      }))
+    );
+
+    nextBaselineInitialized = true;
+    nextBaselineConfirmedCumulative = analysis.isCumulativeConfirmed;
+    nextBaselinePackageId = analysis.newestPackageId || '';
+    summary.baselineInitializedNow = true;
+    summary.baselineConfirmedCumulative = analysis.isCumulativeConfirmed;
+    summary.messages.push(...analysis.details);
+
+    if (analysis.isCumulativeConfirmed && analysis.newestFileId) {
+      // Mark older valid files as baseline without importing them
+      const baselineSet = new Set(analysis.baselineFileIds);
+      for (const pkg of readable) {
+        if (baselineSet.has(pkg.fileId)) {
+          const meta = extractPackageKeysForCumulativeCheck(pkg.rawJson);
+          const baseRec: QualiArchiveDrivePackageRecord = {
+            id: toSafePackageDocId(pkg.fileId),
+            driveFileId: pkg.fileId,
+            fileName: pkg.name,
+            driveModifiedTime: pkg.modifiedTime,
+            packageId: meta.packageId || pkg.fileId,
+            formatOrSchema: 'qualiarchive-passagem-v1',
+            recordCount: meta.count,
+            status: 'BASELINE_IGNORADO',
+            newCount: 0,
+            uncertainCount: 0,
+            duplicateCount: 0,
+            errorCount: 0,
+            failedCount: 0,
+            processedAtIso: executedAtIso,
+            actorName,
+            isBaseline: true,
+            receiptText: `Baseline inicial (pacote cumulativo mais antigo contido em ${analysis.newestPackageId}). Nenhum registro criado.`,
+          };
+          await saveQualiArchivePackageRecord(baseRec);
+          processedSet.add(pkg.fileId);
+          summary.baselineSkippedCount += 1;
+          summary.packageResults.push(baseRec);
+        }
+      }
+
+      // Process only newest valid + any invalid files (so errors are logged)
+      toProcessQueue = readable.filter((pkg) => !baselineSet.has(pkg.fileId));
+    } else {
+      // Not confirmed strictly cumulative -> process oldest to newest (dedupe prevents duplicates!)
+      summary.messages.push(
+        'Atenção: pacotes não confirmaram subconjunto cumulativo estrito; processando do mais antigo ao mais novo com deduplicação.'
+      );
+      toProcessQueue = [...readable].sort((a, b) =>
+        (a.modifiedTime || '').localeCompare(b.modifiedTime || '')
+      );
+    }
+  } else {
+    // Subsequent runs: oldest -> newest
+    toProcessQueue = [...readable].sort((a, b) =>
+      (a.modifiedTime || '').localeCompare(b.modifiedTime || '')
+    );
+  }
+
+  // Record unreadable Drive files as ERRO (without marking them processed so next run retries)
+  for (const pkg of unreadable) {
+    const errs = [pkg.readError || 'Falha ao ler arquivo do Google Drive.'];
+    const errRec: QualiArchiveDrivePackageRecord = {
+      id: toSafePackageDocId(pkg.fileId),
+      driveFileId: pkg.fileId,
+      fileName: pkg.name,
+      driveModifiedTime: pkg.modifiedTime,
+      packageId: '',
+      formatOrSchema: '',
+      recordCount: 0,
+      status: 'ERRO',
+      newCount: 0,
+      uncertainCount: 0,
+      duplicateCount: 0,
+      errorCount: 1,
+      failedCount: 0,
+      processedAtIso: executedAtIso,
+      actorName,
+      errorSummary: errs[0],
+      errors: errs,
+      receiptText: buildDrivePackageErrorText(pkg.name, pkg.fileId, executedAtIso, errs),
+    };
+    await saveQualiArchivePackageRecord(errRec);
+    summary.packagesErrored += 1;
+    summary.recordsErrored += 1;
+    summary.packageResults.push(errRec);
+  }
+
+  // Process each readable package using the exact same direct-import function
+  for (const pkg of toProcessQueue) {
+    const result = await importQualiArchiveHandovers({
+      rawJson: pkg.rawJson,
+      bases: params.bases,
+      companies: params.companies,
+      mechanics: params.mechanics,
+      actor: params.actor,
+    });
+
+    if (!result.ok) {
+      const meta = extractPackageKeysForCumulativeCheck(pkg.rawJson);
+      const errRec: QualiArchiveDrivePackageRecord = {
+        id: toSafePackageDocId(pkg.fileId),
+        driveFileId: pkg.fileId,
+        fileName: pkg.name,
+        driveModifiedTime: pkg.modifiedTime,
+        packageId: meta.packageId || '',
+        formatOrSchema: '',
+        recordCount: meta.count || 0,
+        status: 'ERRO',
+        newCount: 0,
+        uncertainCount: 0,
+        duplicateCount: 0,
+        errorCount: result.packageErrors.length,
+        failedCount: 0,
+        processedAtIso: executedAtIso,
+        actorName,
+        errorSummary: result.packageErrors.join(' | '),
+        errors: result.packageErrors,
+        receiptText: buildDrivePackageErrorText(
+          pkg.name,
+          pkg.fileId,
+          executedAtIso,
+          result.packageErrors
+        ),
+      };
+      await saveQualiArchivePackageRecord(errRec);
+      summary.packagesErrored += 1;
+      summary.recordsErrored += result.packageErrors.length;
+      summary.packageResults.push(errRec);
+      continue;
+    }
+
+    const r = result.receipt;
+    const isFullDuplicate = r.createdCount === 0 && r.duplicateCount > 0 && r.errorCount === 0 && r.failedCount === 0;
+    const hasFailures = r.failedCount > 0;
+    const status = hasFailures ? 'ERRO' : isFullDuplicate ? 'DUPLICADO_PACOTE' : 'IMPORTADO';
+
+    const pkgRec: QualiArchiveDrivePackageRecord = {
+      id: toSafePackageDocId(pkg.fileId),
+      driveFileId: pkg.fileId,
+      fileName: pkg.name,
+      driveModifiedTime: pkg.modifiedTime,
+      packageId: r.packageId,
+      formatOrSchema: r.schema,
+      recordCount: r.totalInPackage,
+      status,
+      newCount: r.createdCount,
+      uncertainCount: r.createdWithUncertaintiesCount,
+      duplicateCount: r.duplicateCount,
+      errorCount: r.errorCount,
+      failedCount: r.failedCount,
+      processedAtIso: executedAtIso,
+      actorName,
+      receiptText: buildDrivePackageReceiptText(
+        { fileName: pkg.name, packageId: r.packageId, processedAtIso: executedAtIso, actorName },
+        r
+      ),
+      ...(hasFailures
+        ? {
+            errorSummary: `${r.failedCount} falha(s) ao gravar registros no banco.`,
+            errors: r.entries
+              .filter((e) => e.outcome === 'FALHA_GRAVACAO')
+              .map((e) => e.detail)
+              .slice(0, 30),
+          }
+        : {}),
+    };
+
+    await saveQualiArchivePackageRecord(pkgRec);
+
+    if (!hasFailures) {
+      processedSet.add(pkg.fileId);
+    }
+
+    if (status === 'IMPORTADO') summary.packagesImported += 1;
+    else if (status === 'DUPLICADO_PACOTE') summary.packagesDuplicated += 1;
+    else summary.packagesErrored += 1;
+
+    summary.recordsCreated += r.createdCount;
+    summary.recordsCreatedWithUncertainties += r.createdWithUncertaintiesCount;
+    summary.recordsDuplicated += r.duplicateCount;
+    summary.recordsErrored += r.errorCount;
+    summary.recordsFailed += r.failedCount;
+    summary.packageResults.push(pkgRec);
+  }
+
+  if (toProcessQueue.length === 0 && unreadable.length === 0) {
+    summary.messages.push('Nenhum arquivo novo pendente na pasta do Google Drive.');
+  }
+
+  await saveQualiArchiveSyncState({
+    lastReadAtIso: executedAtIso,
+    lastScanStatus: summary.packagesErrored > 0 && summary.packagesImported === 0 && summary.packagesDuplicated === 0 ? 'ERRO' : 'OK',
+    lastError:
+      summary.packagesErrored > 0
+        ? `${summary.packagesErrored} pacote(s) com erro na última leitura.`
+        : '',
+    baselineInitialized: nextBaselineInitialized,
+    baselineConfirmedCumulative: nextBaselineConfirmedCumulative,
+    baselinePackageId: nextBaselinePackageId,
+    processedFileIds: Array.from(processedSet),
+    totalPackagesImported: currentState.totalPackagesImported + summary.packagesImported,
+    totalPackagesDuplicated: currentState.totalPackagesDuplicated + summary.packagesDuplicated,
+    totalPackagesErrors: currentState.totalPackagesErrors + summary.packagesErrored,
+    totalNewRecords: currentState.totalNewRecords + summary.recordsCreated,
+    totalDuplicateRecords: currentState.totalDuplicateRecords + summary.recordsDuplicated,
+    totalErrorRecords: currentState.totalErrorRecords + summary.recordsErrored + summary.recordsFailed,
+    updatedAtIso: executedAtIso,
+    updatedByName: actorName,
+  });
+
+  return summary;
+}
+

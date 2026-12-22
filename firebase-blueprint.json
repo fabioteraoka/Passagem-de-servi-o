@@ -270,6 +270,69 @@
         "employeeCodeOverride", "mechanicNameOverride",
         "createdByUid", "updatedByUid", "updatedByName", "createdAt", "updatedAt"
       ]
+    },
+    "QualiArchiveSyncState": {
+      "title": "QualiArchiveSyncState",
+      "description": "Tracks Google Drive QualiArchive sync state, baseline confirmation, and processed Drive file IDs.",
+      "type": "object",
+      "properties": {
+        "lastReadAtIso": { "type": "string", "maxLength": 40 },
+        "lastScanStatus": { "type": "string", "enum": ["OK", "ERRO", "NAO_CONFIGURADO", "NUNCA"] },
+        "lastError": { "type": "string", "maxLength": 1500 },
+        "baselineInitialized": { "type": "boolean" },
+        "baselineConfirmedCumulative": { "type": "boolean" },
+        "baselinePackageId": { "type": "string", "maxLength": 128 },
+        "processedFileIds": { "type": "array", "items": { "type": "string", "maxLength": 200 } },
+        "totalPackagesImported": { "type": "number" },
+        "totalPackagesDuplicated": { "type": "number" },
+        "totalPackagesErrors": { "type": "number" },
+        "totalNewRecords": { "type": "number" },
+        "totalDuplicateRecords": { "type": "number" },
+        "totalErrorRecords": { "type": "number" },
+        "updatedAtIso": { "type": "string", "maxLength": 40 },
+        "updatedByName": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "lastReadAtIso", "lastScanStatus", "lastError",
+        "baselineInitialized", "baselineConfirmedCumulative", "baselinePackageId",
+        "processedFileIds", "totalPackagesImported", "totalPackagesDuplicated",
+        "totalPackagesErrors", "totalNewRecords", "totalDuplicateRecords",
+        "totalErrorRecords", "updatedAtIso", "updatedByName", "updatedAt"
+      ]
+    },
+    "QualiArchiveDrivePackage": {
+      "title": "QualiArchiveDrivePackage",
+      "description": "Per-file receipt and copyable error history for QualiArchive Drive packages.",
+      "type": "object",
+      "properties": {
+        "driveFileId": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "fileName": { "type": "string", "maxLength": 255 },
+        "driveModifiedTime": { "type": "string", "maxLength": 40 },
+        "packageId": { "type": "string", "maxLength": 128 },
+        "formatOrSchema": { "type": "string", "maxLength": 64 },
+        "generatedAt": { "type": "string", "maxLength": 40 },
+        "source": { "type": "string", "maxLength": 200 },
+        "recordCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["IMPORTADO", "DUPLICADO_PACOTE", "BASELINE_IGNORADO", "ERRO"] },
+        "newCount": { "type": "number" },
+        "uncertainCount": { "type": "number" },
+        "duplicateCount": { "type": "number" },
+        "errorCount": { "type": "number" },
+        "failedCount": { "type": "number" },
+        "processedAtIso": { "type": "string", "maxLength": 40 },
+        "actorName": { "type": "string", "maxLength": 100 },
+        "errorSummary": { "type": "string", "maxLength": 1000 },
+        "errors": { "type": "array", "items": { "type": "string", "maxLength": 500 } },
+        "isBaseline": { "type": "boolean" },
+        "receiptText": { "type": "string", "maxLength": 12000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "driveFileId", "fileName", "driveModifiedTime", "packageId", "formatOrSchema",
+        "recordCount", "status", "newCount", "uncertainCount", "duplicateCount",
+        "errorCount", "failedCount", "processedAtIso", "actorName", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -312,6 +375,14 @@
     "/timeSheetAdjustments/{adjustmentId}": {
       "schema": { "$ref": "#/entities/TimeSheetAdjustment" },
       "description": "Approver/admin corrections and manual rows for mechanic monthly time sheets."
+    },
+    "/qualiArchiveSyncState/{stateId}": {
+      "schema": { "$ref": "#/entities/QualiArchiveSyncState" },
+      "description": "QualiArchive Google Drive sync state (approver/admin only)."
+    },
+    "/qualiArchivePackages/{pkgDocId}": {
+      "schema": { "$ref": "#/entities/QualiArchiveDrivePackage" },
+      "description": "Processed QualiArchive Drive package receipts and errors (approver/admin only)."
     }
   }
 }
