@@ -341,14 +341,160 @@ function intervalsOverlap(
   );
 }
 
+function normalizeAuditText(value?: string): string {
+  return (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+}
+
+function isPlaceholderToken(value: string): boolean {
+  return (
+    !value ||
+    value === '-' ||
+    value === '--' ||
+    value === 'N/A' ||
+    value === 'NA' ||
+    value === 'S/N' ||
+    value === 'SEM' ||
+    value === 'NONE'
+  );
+}
+
+function normalizeOsToken(value?: string): string {
+  const norm = normalizeAuditText(value).replace(/\s+/g, '');
+  if (isPlaceholderToken(norm) || norm === 'ATENDIMENTO') return '';
+  return norm;
+}
+
+function extractNormalizedOsList(r: {
+  wo1?: string;
+  wo2?: string;
+  wo3?: string;
+  wo4?: string;
+}): string[] {
+  const set = new Set<string>();
+  for (const raw of [r.wo1, r.wo2, r.wo3, r.wo4]) {
+    const token = normalizeOsToken(raw);
+    if (token) set.add(token);
+  }
+  return Array.from(set).sort();
+}
+
+interface NormalizedTech {
+  code: string;
+  name: string;
+  display: string;
+}
+
+function extractNormalizedTechnicians(
+  names: string[] = [],
+  codes: string[] = []
+): NormalizedTech[] {
+  const len = Math.max(names.length, codes.length);
+  const result: NormalizedTech[] = [];
+  const seen = new Set<string>();
+
+  for (let i = 0; i < len; i++) {
+    const rawCode = normalizeAuditText(codes[i]).replace(/\s+/g, '');
+    const code =
+      isPlaceholderToken(rawCode) || rawCode === '0' || rawCode === '00'
+        ? ''
+        : rawCode;
+    const rawName = normalizeAuditText(names[i]);
+    const name = isPlaceholderToken(rawName) ? '' : rawName;
+    if (!code && !name) continue;
+
+    const dedupeKey = code ? `C:${code}` : `N:${name}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const displayName = (names[i] || '').trim();
+    const display =
+      displayName && code
+        ? `${displayName} (IMP ${codes[i]?.trim()})`
+        : displayName || `IMP ${codes[i]?.trim()}`;
+
+    result.push({ code, name, display });
+  }
+
+  return result;
+}
+
+function techsMatch(a: NormalizedTech, b: NormalizedTech): boolean {
+  if (a.code && b.code) return a.code === b.code;
+  return Boolean(a.name && b.name && a.name === b.name);
+}
+
+function findSharedTechnicians(
+  targetTechs: NormalizedTech[],
+  otherTechs: NormalizedTech[]
+): string[] {
+  const matched: string[] = [];
+  const seen = new Set<string>();
+
+  for (const tA of targetTechs) {
+    if (otherTechs.some((tB) => techsMatch(tA, tB))) {
+      const key = tA.code ? `C:${tA.code}` : `N:${tA.name}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        matched.push(tA.display);
+      }
+    }
+  }
+
+  return matched;
+}
+
+function areTechnicianSetsEqual(
+  a: NormalizedTech[],
+  b: NormalizedTech[]
+): boolean {
+  if (a.length === 0 || b.length === 0 || a.length !== b.length) return false;
+  const used = new Set<number>();
+  for (const techA of a) {
+    const idx = b.findIndex((techB, j) => !used.has(j) && techsMatch(techA, techB));
+    if (idx === -1) return false;
+    used.add(idx);
+  }
+  return true;
+}
+
+function areStringArraysEqual(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
 export function analyzeHandoverIssues(
-  target: HandoverDraft & { id?: string },
+  target: HandoverDraft & {
+    id?: string;
+    idempotencyKey?: string;
+    originalText?: string;
+  },
   existingRecords: HandoverRecord[]
 ): AuditIssue[] {
   const issues: AuditIssue[] = [];
-  const normMatricula = target.matricula.trim().toUpperCase();
-  const normVoo = target.voo.trim().toUpperCase();
-  const normRelease = target.releaseNum.trim().toUpperCase();
+  const normMatricula = normalizeAuditText(target.matricula);
+  const normVoo = normalizeAuditText(target.voo);
+  const normRelease = normalizeAuditText(target.releaseNum);
+  const normTargetIdemp = (target.idempotencyKey || '').trim();
+  const normTargetOrig = normalizeAuditText(target.originalText);
+  const targetOsList = extractNormalizedOsList(target);
+  const targetTechs = extractNormalizedTechnicians(target.teamNames, target.teamCodes);
+  const targetContentSig = [
+    target.wo1Obs,
+    target.wo2Obs,
+    target.wo3Obs,
+    target.wo4Obs,
+    target.outrosServicos,
+  ]
+    .map((v) => normalizeAuditText(v))
+    .join('|');
   const startMin = parseHHMM(target.entradaReal);
   const durMin = computeDurationMinutes(target.entradaReal, target.saidaReal);
   const otMin = getTotalOvertimeMinutesFromRecord({
@@ -432,110 +578,284 @@ export function analyzeHandoverIssues(
     }
   }
 
-  // 2. Cross-record checks (duplicity, schedule overlap, company divergence)
+  // 2. Cross-record checks (grouped: max 1 issue per real conflict)
+  interface CriticalConflictGroup {
+    key: string;
+    isIdentical: boolean;
+    matricula: string;
+    data: string;
+    osLabel: string;
+    relatedIds: string[];
+    relatedLabels: Set<string>;
+    sharedTechs: Set<string>;
+    timeRanges: Set<string>;
+  }
+
+  const criticalGroups = new Map<string, CriticalConflictGroup>();
+  const techOverlapAlerts = new Map<
+    string,
+    {
+      relatedIds: string[];
+      sharedTechs: Set<string>;
+      locations: Set<string>;
+    }
+  >();
+  let releaseAlert: { relatedIds: string[]; refs: Set<string> } | null = null;
+  let companyDivergence: { relatedIds: string[]; empresas: Set<string> } | null = null;
+  let acTypeDivergence: { relatedIds: string[]; tipos: Set<string> } | null = null;
+
+  const ensureCriticalGroup = (
+    key: string,
+    meta: { matricula: string; data: string; osLabel: string }
+  ): CriticalConflictGroup => {
+    let group = criticalGroups.get(key);
+    if (!group) {
+      group = {
+        key,
+        isIdentical: false,
+        matricula: meta.matricula,
+        data: meta.data,
+        osLabel: meta.osLabel,
+        relatedIds: [],
+        relatedLabels: new Set<string>(),
+        sharedTechs: new Set<string>(),
+        timeRanges: new Set<string>(),
+      };
+      criticalGroups.set(key, group);
+    }
+    return group;
+  };
+
   for (const other of existingRecords) {
     if (target.id && other.id === target.id) continue;
     if (other.approvalStatus === 'REJEITADO') continue;
 
-    const otherMat = other.matricula.trim().toUpperCase();
-    const otherVoo = other.voo.trim().toUpperCase();
-    const otherRelease = other.releaseNum.trim().toUpperCase();
+    const otherMat = normalizeAuditText(other.matricula);
+    const otherVoo = normalizeAuditText(other.voo);
+    const otherRelease = normalizeAuditText(other.releaseNum);
+    const otherIdemp = (other.idempotencyKey || '').trim();
+    const otherOrig = normalizeAuditText(other.originalText);
+    const otherOsList = extractNormalizedOsList(other);
+    const otherTechs = extractNormalizedTechnicians(other.teamNames, other.teamCodes);
+    const otherContentSig = [
+      other.wo1Obs,
+      other.wo2Obs,
+      other.wo3Obs,
+      other.wo4Obs,
+      other.outrosServicos,
+    ]
+      .map((v) => normalizeAuditText(v))
+      .join('|');
     const otherStart = parseHHMM(other.entradaReal);
-    const otherDur = other.durationMinutes;
+    const otherDur =
+      other.durationMinutes > 0
+        ? other.durationMinutes
+        : computeDurationMinutes(other.entradaReal, other.saidaReal);
 
-    // Duplicate Release number
-    if (normRelease && otherRelease && normRelease === otherRelease) {
-      issues.push({
-        id: `dup-release-${other.id}`,
-        severity: 'CRITICA',
-        category: 'DUPLICIDADE',
-        title: `Release nº ${target.releaseNum} já lançado`,
-        description: `Mesmo Release encontrado em ${other.matricula} (${other.data} · ${other.empresa}) por ${other.createdByName}.`,
-        relatedHandoverId: other.id,
+    const sameDate = Boolean(target.data && other.data === target.data);
+    const sameMatricula = Boolean(normMatricula && otherMat && otherMat === normMatricula);
+    const sharedOs = targetOsList.filter((os) => otherOsList.includes(os));
+    const sharedTechs = findSharedTechnicians(targetTechs, otherTechs);
+    const timeOverlap =
+      startMin !== null &&
+      otherStart !== null &&
+      intervalsOverlap(startMin, durMin, otherStart, otherDur);
+
+    const sameIdempotency = Boolean(normTargetIdemp && otherIdemp && normTargetIdemp === otherIdemp);
+    const sameExactTime =
+      Boolean(target.entradaReal && target.saidaReal) &&
+      target.entradaReal === other.entradaReal &&
+      target.saidaReal === other.saidaReal;
+    const sameTeam = areTechnicianSetsEqual(targetTechs, otherTechs);
+    const eitherHasTeam = targetTechs.length > 0 || otherTechs.length > 0;
+    const sameOrigOrContent =
+      normTargetOrig || otherOrig
+        ? normTargetOrig === otherOrig
+        : targetContentSig === otherContentSig &&
+          (targetContentSig.replace(/\|/g, '').length > 0 || targetOsList.length > 0);
+    const isIdentical =
+      sameIdempotency ||
+      (sameDate &&
+        sameMatricula &&
+        sameExactTime &&
+        normVoo === otherVoo &&
+        areStringArraysEqual(targetOsList, otherOsList) &&
+        (eitherHasTeam ? sameTeam : sameOrigOrContent));
+
+    const sameOsContext =
+      sharedOs.length > 0 || (targetOsList.length === 0 && otherOsList.length === 0);
+    const isSameTechRealConflict =
+      sameDate && sameMatricula && timeOverlap && sharedTechs.length > 0 && sameOsContext;
+
+    if (isIdentical || isSameTechRealConflict) {
+      const osLabel =
+        sharedOs.length > 0
+          ? sharedOs.join('/')
+          : targetOsList.length > 0
+          ? targetOsList.join('/')
+          : 'SEM OS';
+      const conflictKey = sameIdempotency
+        ? `IDEMP|${normTargetIdemp}`
+        : `${normMatricula || 'SEM-MAT'}|${target.data || 'SEM-DATA'}|${osLabel}`;
+      const group = ensureCriticalGroup(conflictKey, {
+        matricula: normMatricula || otherMat || '-',
+        data: target.data || other.data || '-',
+        osLabel,
       });
+      if (isIdentical) group.isIdentical = true;
+      group.relatedIds.push(other.id);
+      if (other.entradaReal || other.saidaReal) {
+        group.timeRanges.add(`${other.entradaReal || '--:--'}–${other.saidaReal || '--:--'}`);
+      }
+      if (other.createdByName) group.relatedLabels.add(other.createdByName);
+      sharedTechs.forEach((t) => group.sharedTechs.add(t));
+      continue;
     }
 
-    // Same aircraft & same date checks
-    if (other.data === target.data && normMatricula && otherMat === normMatricula) {
-      const timeOverlap =
-        startMin !== null &&
-        otherStart !== null &&
-        intervalsOverlap(startMin, durMin, otherStart, otherDur);
-
-      if (normVoo && otherVoo && normVoo === otherVoo) {
-        issues.push({
-          id: `dup-flight-${other.id}`,
-          severity: 'CRITICA',
-          category: 'DUPLICIDADE',
-          title: `Possível duplicidade: ${normMatricula} · Voo ${normVoo}`,
-          description: `Já existe passagem em ${other.data} (${other.entradaReal}–${other.saidaReal}) lançada por ${other.createdByName}.`,
-          relatedHandoverId: other.id,
-        });
-      } else if (timeOverlap) {
-        issues.push({
-          id: `dup-ac-overlap-${other.id}`,
-          severity: 'CRITICA',
-          category: 'DUPLICIDADE',
-          title: `Sobreposição de horário na aeronave ${normMatricula}`,
-          description: `Horário ${target.entradaReal}–${target.saidaReal} conflita com registro (${other.entradaReal}–${other.saidaReal}) de ${other.createdByName}.`,
-          relatedHandoverId: other.id,
-        });
+    // Same technician overlapping at same date on different aircraft OR strictly different OS -> ALERTA (not CRITICA)
+    if (sameDate && timeOverlap && sharedTechs.length > 0) {
+      const alertKey = target.data;
+      let bucket = techOverlapAlerts.get(alertKey);
+      if (!bucket) {
+        bucket = {
+          relatedIds: [],
+          sharedTechs: new Set<string>(),
+          locations: new Set<string>(),
+        };
+        techOverlapAlerts.set(alertKey, bucket);
       }
+      bucket.relatedIds.push(other.id);
+      sharedTechs.forEach((t) => bucket.sharedTechs.add(t));
+      const osTag = otherOsList.length > 0 ? ` OS ${otherOsList.join('/')}` : '';
+      bucket.locations.add(
+        `${other.matricula || '-'}${osTag} (${other.entradaReal || '--:--'}–${other.saidaReal || '--:--'})`
+      );
+    }
 
-      if (other.empresa !== target.empresa) {
-        issues.push({
-          id: `div-empresa-${other.id}`,
-          severity: 'ALERTA',
-          category: 'DIVERGENCIA',
-          title: `Divergência de empresa para ${normMatricula}`,
-          description: `Na mesma data (${other.data}), ${normMatricula} foi lançada para "${other.empresa}" e agora para "${target.empresa}".`,
-          relatedHandoverId: other.id,
-        });
+    // Duplicate Release number across DIFFERENT aircraft or DIFFERENT date -> grouped ALERTA
+    if (
+      normRelease &&
+      otherRelease &&
+      normRelease === otherRelease &&
+      !(sameDate && sameMatricula)
+    ) {
+      if (!releaseAlert) {
+        releaseAlert = { relatedIds: [], refs: new Set<string>() };
+      }
+      releaseAlert.relatedIds.push(other.id);
+      releaseAlert.refs.add(`${other.matricula || '-'} (${other.data || '-'})`);
+    }
+
+    // Same aircraft & same date metadata divergences (ALERTA only, grouped)
+    if (sameDate && sameMatricula) {
+      if (
+        other.empresa &&
+        target.empresa &&
+        normalizeAuditText(other.empresa) !== normalizeAuditText(target.empresa)
+      ) {
+        if (!companyDivergence) {
+          companyDivergence = { relatedIds: [], empresas: new Set<string>() };
+        }
+        companyDivergence.relatedIds.push(other.id);
+        companyDivergence.empresas.add(other.empresa);
       }
 
       if (
         target.tipoAc.trim() &&
         other.tipoAc.trim() &&
-        target.tipoAc.trim().toUpperCase() !== other.tipoAc.trim().toUpperCase()
+        normalizeAuditText(target.tipoAc) !== normalizeAuditText(other.tipoAc)
       ) {
-        issues.push({
-          id: `div-ac-type-${other.id}`,
-          severity: 'ALERTA',
-          category: 'DIVERGENCIA',
-          title: `Divergência de Tipo A/C para ${normMatricula}`,
-          description: `Tipo A/C informado (${target.tipoAc}) difere do registro anterior (${other.tipoAc}).`,
-          relatedHandoverId: other.id,
-        });
+        if (!acTypeDivergence) {
+          acTypeDivergence = { relatedIds: [], tipos: new Set<string>() };
+        }
+        acTypeDivergence.relatedIds.push(other.id);
+        acTypeDivergence.tipos.add(other.tipoAc);
       }
     }
+  }
 
-    // Mechanic schedule overlap across records on same date
-    if (
-      other.data === target.data &&
-      startMin !== null &&
-      otherStart !== null &&
-      intervalsOverlap(startMin, durMin, otherStart, otherDur)
-    ) {
-      const conflictingCodes = target.teamCodes.filter(
-        (code) => code && other.teamCodes.includes(code)
-      );
-      if (conflictingCodes.length > 0 && otherMat !== normMatricula) {
-        const names = conflictingCodes
-          .map((code) => {
-            const idx = target.teamCodes.indexOf(code);
-            return `${target.teamNames[idx] || 'Mecânico'} (IMP ${code})`;
-          })
-          .join(', ');
-        issues.push({
-          id: `mec-overlap-${other.id}`,
-          severity: 'CRITICA',
-          category: 'CONFLITO_HORARIO',
-          title: `Conflito de horário de mecânico`,
-          description: `${names} já está alocado em ${other.matricula} (${other.entradaReal}–${other.saidaReal}) na data ${other.data}.`,
-          relatedHandoverId: other.id,
-        });
-      }
-    }
+  for (const group of criticalGroups.values()) {
+    const count = group.relatedIds.length;
+    const suffix = count > 1 ? ` (${count} registros conflitantes)` : '';
+    const techText =
+      group.sharedTechs.size > 0
+        ? `Técnico(s): ${Array.from(group.sharedTechs).join(', ')}. `
+        : '';
+    const timeText =
+      group.timeRanges.size > 0
+        ? `Horário(s): ${Array.from(group.timeRanges).join(', ')}. `
+        : '';
+    const authorText =
+      group.relatedLabels.size > 0
+        ? `Lançado por: ${Array.from(group.relatedLabels).slice(0, 3).join(', ')}.`
+        : '';
+
+    const title = group.isIdentical
+      ? `Registro duplicado: ${group.matricula} · ${group.osLabel}${suffix}`
+      : `Conflito de duplicidade (mesmo técnico): ${group.matricula} · ${group.osLabel}${suffix}`;
+
+    issues.push({
+      id: `dup-conflict-${group.key}`,
+      severity: 'CRITICA',
+      category: 'DUPLICIDADE',
+      title,
+      description: `${group.data} · ${techText}${timeText}${authorText}`.trim(),
+      relatedHandoverId: group.relatedIds[0],
+    });
+  }
+
+  for (const [dateKey, bucket] of techOverlapAlerts.entries()) {
+    const count = bucket.relatedIds.length;
+    issues.push({
+      id: `mec-overlap-${dateKey}`,
+      severity: 'ALERTA',
+      category: 'CONFLITO_HORARIO',
+      title: `Sobreposição de horário de técnico (${dateKey})${count > 1 ? ` · ${count} registros` : ''}`,
+      description: `${Array.from(bucket.sharedTechs).join(', ')} também alocado em: ${Array.from(
+        bucket.locations
+      )
+        .slice(0, 3)
+        .join('; ')}.`,
+      relatedHandoverId: bucket.relatedIds[0],
+    });
+  }
+
+  if (releaseAlert) {
+    const count = releaseAlert.relatedIds.length;
+    issues.push({
+      id: `dup-release-${normRelease}`,
+      severity: 'ALERTA',
+      category: 'DIVERGENCIA',
+      title: `Release nº ${target.releaseNum} repetido em outra OS/data${count > 1 ? ` (${count})` : ''}`,
+      description: `Encontrado também em: ${Array.from(releaseAlert.refs).slice(0, 3).join('; ')}.`,
+      relatedHandoverId: releaseAlert.relatedIds[0],
+    });
+  }
+
+  if (companyDivergence) {
+    issues.push({
+      id: `div-empresa-${normMatricula}-${target.data}`,
+      severity: 'ALERTA',
+      category: 'DIVERGENCIA',
+      title: `Divergência de empresa para ${normMatricula}`,
+      description: `Na data ${target.data}, ${normMatricula} aparece como "${Array.from(
+        companyDivergence.empresas
+      ).join('", "')}" e agora como "${target.empresa}".`,
+      relatedHandoverId: companyDivergence.relatedIds[0],
+    });
+  }
+
+  if (acTypeDivergence) {
+    issues.push({
+      id: `div-ac-type-${normMatricula}-${target.data}`,
+      severity: 'ALERTA',
+      category: 'DIVERGENCIA',
+      title: `Divergência de Tipo A/C para ${normMatricula}`,
+      description: `Tipo A/C informado (${target.tipoAc}) difere de: ${Array.from(
+        acTypeDivergence.tipos
+      ).join(', ')}.`,
+      relatedHandoverId: acTypeDivergence.relatedIds[0],
+    });
   }
 
   return issues;
