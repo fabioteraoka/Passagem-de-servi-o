@@ -46,6 +46,7 @@ interface ServerStatusResponse {
     totalFilesInFolder: number;
     validPackagesDetected: number;
     invalidPackagesDetected: number;
+    detectedErrors?: { fileId: string; fileName: string; error: string }[];
   };
 }
 
@@ -267,6 +268,48 @@ export const QualiArchiveDrivePanel: React.FC<QualiArchiveDrivePanelProps> = ({
           </button>
         </div>
       )}
+
+      {serverStatus?.scan &&
+        (serverStatus.scan.lastScanStatus === 'ERRO' ||
+          (serverStatus.scan.detectedErrors && serverStatus.scan.detectedErrors.length > 0)) && (
+          <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-1.5">
+            <div className="flex items-center justify-between gap-2 font-semibold">
+              <span>
+                Última varredura do servidor ({formatDateTimePt(serverStatus.scan.lastScanAtIso)}):
+                {serverStatus.scan.lastScanStatus === 'ERRO'
+                  ? ` ${serverStatus.scan.lastScanError}`
+                  : ` ${serverStatus.scan.invalidPackagesDetected} arquivo(s) com erro`}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const text = [
+                    serverStatus.scan?.lastScanError || '',
+                    ...(serverStatus.scan?.detectedErrors || []).map(
+                      (e) => `${e.fileName} (${e.fileId}): ${e.error}`
+                    ),
+                  ]
+                    .filter(Boolean)
+                    .join('\n');
+                  void handleCopyText('srv-err', text);
+                }}
+                className="text-xs font-semibold text-amber-900 hover:underline shrink-0 cursor-pointer flex items-center gap-1"
+              >
+                {copiedKey === 'srv-err' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedKey === 'srv-err' ? 'Copiado' : 'Copiar'}</span>
+              </button>
+            </div>
+            {serverStatus.scan.detectedErrors && serverStatus.scan.detectedErrors.length > 0 && (
+              <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                {serverStatus.scan.detectedErrors.map((e) => (
+                  <li key={e.fileId}>
+                    <span className="font-mono">{e.fileName}</span>: {e.error}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
       {syncError && (
         <div className="p-3 bg-red-50 border border-red-200 rounded-xl text-xs text-red-800">
