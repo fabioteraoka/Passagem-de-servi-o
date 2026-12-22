@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Edit3, Eye, ShieldAlert, XCircle } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Edit3, Eye, Loader2, ShieldAlert, XCircle } from 'lucide-react';
 import { AuditIssue, HandoverRecord, UserProfile } from '../types/handover';
 import {
   analyzeHandoverIssues,
@@ -7,11 +7,15 @@ import {
   formatMinutesToHHMM,
   summarizeAuditIssues,
 } from '../utils/handoverLogic';
-import { decideHandoverApproval } from '../services/firestoreService';
+import { decideHandoverApproval, HandoverServerCounts } from '../services/firestoreService';
 
 interface ApprovalQueueViewProps {
   currentUser: UserProfile;
   handovers: HandoverRecord[];
+  serverCounts?: HandoverServerCounts | null;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   onInspect: (record: HandoverRecord) => void;
   onEdit: (record: HandoverRecord) => void;
   onDecisionDone: (message: string) => void;
@@ -20,6 +24,10 @@ interface ApprovalQueueViewProps {
 export function ApprovalQueueView({
   currentUser,
   handovers,
+  serverCounts,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
   onInspect,
   onEdit,
   onDecisionDone,
@@ -43,11 +51,17 @@ export function ApprovalQueueView({
           e.record.approvalStatus === 'PENDENTE' &&
           (e.issues.length > 0 || (e.record.importUncertainties?.length || 0) > 0)
       ).length,
-      PENDENTE: evaluated.filter((e) => e.record.approvalStatus === 'PENDENTE').length,
-      APROVADO: evaluated.filter((e) => e.record.approvalStatus === 'APROVADO').length,
-      REJEITADO: evaluated.filter((e) => e.record.approvalStatus === 'REJEITADO').length,
+      PENDENTE:
+        serverCounts?.pending ??
+        evaluated.filter((e) => e.record.approvalStatus === 'PENDENTE').length,
+      APROVADO:
+        serverCounts?.approved ??
+        evaluated.filter((e) => e.record.approvalStatus === 'APROVADO').length,
+      REJEITADO:
+        serverCounts?.rejected ??
+        evaluated.filter((e) => e.record.approvalStatus === 'REJEITADO').length,
     };
-  }, [evaluated]);
+  }, [evaluated, serverCounts]);
 
   const visibleList = useMemo(() => {
     if (tab === 'ALERTAS') {
@@ -324,6 +338,20 @@ export function ApprovalQueueView({
               </div>
             );
           })}
+
+          {hasMore && onLoadMore && (tab === 'APROVADO' || tab === 'REJEITADO') && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={onLoadMore}
+                disabled={loadingMore}
+                className="min-h-[42px] px-5 py-2 text-xs font-semibold text-[#0F4C81] bg-white border border-sky-200 hover:bg-sky-50 disabled:opacity-60 rounded-xl inline-flex items-center gap-2 cursor-pointer"
+              >
+                {loadingMore && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>{loadingMore ? 'Carregando mais...' : 'Carregar mais passagens do servidor'}</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
     </div>

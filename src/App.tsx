@@ -15,7 +15,16 @@ import {
   UserCog,
   X,
 } from 'lucide-react';
-import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
+import {
+  collection,
+  DocumentData,
+  DocumentSnapshot,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  where,
+} from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
 import { useAuth } from './context/AuthContext';
 import { BaseBoardView } from './components/BaseBoardView';
@@ -34,8 +43,14 @@ import {
   fetchActiveBasesPublic,
   fetchBases,
   fetchCompanies,
+  fetchHandoverCounts,
+  fetchHandoversPage,
   fetchMechanics,
   fetchPublicHandoverSummaries,
+  HANDOVERS_PAGE_SIZE,
+  HANDOVERS_PENDING_LIMIT,
+  HandoverServerCounts,
+  mergeHandoversUnique,
   normalizeHandoverRecord,
   seedDefaultCatalogsIfAdmin,
   syncMissingPublicSummaries,
@@ -67,8 +82,18 @@ export default function App() {
   } = useAuth();
 
   const [activeTab, setActiveTab] = useState<AppTab>('BASE');
-  const [handovers, setHandovers] = useState<HandoverRecord[]>([]);
+  const [recentHandovers, setRecentHandovers] = useState<HandoverRecord[]>([]);
+  const [pendingHandovers, setPendingHandovers] = useState<HandoverRecord[]>([]);
+  const [olderHandovers, setOlderHandovers] = useState<HandoverRecord[]>([]);
+  const [searchMatchedHandovers, setSearchMatchedHandovers] = useState<HandoverRecord[]>([]);
+  const [serverCounts, setServerCounts] = useState<HandoverServerCounts | null>(null);
   const [loadingHandovers, setLoadingHandovers] = useState(true);
+  const [loadingMoreHandovers, setLoadingMoreHandovers] = useState(false);
+  const [hasMoreHandovers, setHasMoreHandovers] = useState(false);
+  const pageCursorRef = useRef<DocumentSnapshot<DocumentData> | null>(null);
+  const recentLastDocRef = useRef<DocumentSnapshot<DocumentData> | null>(null);
+  const hasPagedRef = useRef(false);
+  const countsTimerRef = useRef<number | null>(null);
   const [companies, setCompanies] = useState<CompanyItem[]>(() =>
     DEFAULT_COMPANIES.map((c) => ({ ...c }))
   );
@@ -150,46 +175,203 @@ export default function App() {
     void loadPublicContext();
   }, [authReady, firebaseUser, profile, loadPublicContext]);
 
+  const refreshServerCounts = useCallback(() => {
+    if (countsTimerRef.current !== null) {
+      window.clearTimeout(countsTimerRef.current);
+    }
+    countsTimerRef.current = window.setTimeout(() => {
+      countsTimerRef.current = null;
+      fetchHandoverCounts()
+        .then((counts) => setServerCounts(counts))
+        .catch(() => {
+          // Non-fatal fallback to loaded count
+        });
+    }, 250);
+  }, []);
+
   useEffect(() => {
     if (!authReady || !firebaseUser || !profile || !profile.active) {
-      setHandovers([]);
+      setRecentHandovers([]);
+      setPendingHandovers([]);
+      setOlderHandovers([]);
+      setSearchMatchedHandovers([]);
+      setServerCounts(null);
+      setHasMoreHandovers(false);
+      pageCursorRef.current = null;
+      recentLastDocRef.current = null;
+      hasPagedRef.current = false;
       setLoadingHandovers(false);
       return;
     }
 
     setLoadingHandovers(true);
     const path = 'handovers';
-    const q = query(
+    let unsubRecentFallback: (() => void) | null = null;
+    let unsubPendingFallback: (() => void) | null = null;
+
+    // 1. Recent handovers ordered by createdAt desc (never drops newest records!)
+    const recentQ = query(
       collection(db, path),
       where('approvalStatus', 'in', ['PENDENTE', 'APROVADO', 'REJEITADO']),
-      limit(250)
+      orderBy('createdAt', 'desc'),
+      limit(HANDOVERS_PAGE_SIZE)
     );
-    const unsubscribe = onSnapshot(
-      q,
+    const unsubRecent = onSnapshot(
+      recentQ,
       (snapshot) => {
-        const list = snapshot.docs
-          .map((d) => normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>))
-          .sort((a, b) => b.data.localeCompare(a.data));
-        setHandovers(list);
+        const list = snapshot.docs.map((d) =>
+          normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>)
+        );
+        setRecentHandovers(list);
+        recentLastDocRef.current =
+          snapshot.docs.length > 0 ? snapshot.docs[snapshot.docs.length - 1] : null;
+        if (!hasPagedRef.current) {
+          pageCursorRef.current = recentLastDocRef.current;
+          setHasMoreHandovers(snapshot.docs.length === HANDOVERS_PAGE_SIZE);
+        }
         setLoadingHandovers(false);
+        refreshServerCounts();
         if (!syncedSummariesRef.current && list.length > 0) {
           syncedSummariesRef.current = true;
           void syncMissingPublicSummaries(list);
         }
       },
       (error) => {
+        const code = (error as { code?: string })?.code;
+        if (code === 'failed-precondition') {
+          const fallbackQ = query(
+            collection(db, path),
+            where('approvalStatus', 'in', ['PENDENTE', 'APROVADO', 'REJEITADO']),
+            limit(HANDOVERS_PAGE_SIZE)
+          );
+          unsubRecentFallback = onSnapshot(
+            fallbackQ,
+            (snap) => {
+              setRecentHandovers(
+                snap.docs.map((d) =>
+                  normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>)
+                )
+              );
+              setLoadingHandovers(false);
+              refreshServerCounts();
+            },
+            (err) => {
+              setLoadingHandovers(false);
+              handleFirestoreError(err, OperationType.LIST, path);
+            }
+          );
+          return;
+        }
         setLoadingHandovers(false);
         handleFirestoreError(error, OperationType.LIST, path);
       }
     );
 
-    return unsubscribe;
-  }, [authReady, firebaseUser, profile]);
+    // 2. Always-on pending queue (ensures all pending QualiArchive/manual records always appear!)
+    const pendingQ = query(
+      collection(db, path),
+      where('approvalStatus', '==', 'PENDENTE'),
+      orderBy('createdAt', 'desc'),
+      limit(HANDOVERS_PENDING_LIMIT)
+    );
+    const unsubPending = onSnapshot(
+      pendingQ,
+      (snapshot) => {
+        setPendingHandovers(
+          snapshot.docs.map((d) =>
+            normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>)
+          )
+        );
+        refreshServerCounts();
+      },
+      (error) => {
+        const code = (error as { code?: string })?.code;
+        if (code === 'failed-precondition') {
+          const fallbackPendingQ = query(
+            collection(db, path),
+            where('approvalStatus', '==', 'PENDENTE'),
+            limit(HANDOVERS_PENDING_LIMIT)
+          );
+          unsubPendingFallback = onSnapshot(
+            fallbackPendingQ,
+            (snap) => {
+              setPendingHandovers(
+                snap.docs.map((d) =>
+                  normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>)
+                )
+              );
+              refreshServerCounts();
+            },
+            () => {
+              // Non-fatal; recent listener keeps working
+            }
+          );
+        }
+      }
+    );
+
+    void fetchHandoverCounts()
+      .then((counts) => setServerCounts(counts))
+      .catch(() => {
+        // Non-fatal
+      });
+
+    return () => {
+      if (countsTimerRef.current !== null) {
+        window.clearTimeout(countsTimerRef.current);
+        countsTimerRef.current = null;
+      }
+      unsubRecent();
+      unsubPending();
+      if (unsubRecentFallback) unsubRecentFallback();
+      if (unsubPendingFallback) unsubPendingFallback();
+    };
+  }, [authReady, firebaseUser, profile, refreshServerCounts]);
+
+  const handovers = useMemo(
+    () =>
+      mergeHandoversUnique([
+        recentHandovers,
+        pendingHandovers,
+        olderHandovers,
+        searchMatchedHandovers,
+      ]),
+    [recentHandovers, pendingHandovers, olderHandovers, searchMatchedHandovers]
+  );
+
+  const handleLoadMoreHandovers = useCallback(async () => {
+    if (loadingMoreHandovers) return;
+    const cursor = pageCursorRef.current || recentLastDocRef.current;
+    if (!cursor) {
+      setHasMoreHandovers(false);
+      return;
+    }
+    setLoadingMoreHandovers(true);
+    try {
+      const page = await fetchHandoversPage({
+        pageSize: HANDOVERS_PAGE_SIZE,
+        cursor,
+      });
+      hasPagedRef.current = true;
+      pageCursorRef.current = page.lastDoc;
+      setOlderHandovers((prev) => mergeHandoversUnique([prev, page.items]));
+      setHasMoreHandovers(page.hasMore);
+    } catch {
+      showToast('Não foi possível carregar mais passagens. Tente novamente.');
+    } finally {
+      setLoadingMoreHandovers(false);
+    }
+  }, [loadingMoreHandovers, showToast]);
+
+  const handleMergeSearchResults = useCallback((items: HandoverRecord[]) => {
+    if (items.length === 0) return;
+    setSearchMatchedHandovers((prev) => mergeHandoversUnique([prev, items]));
+  }, []);
 
   const canValidate = profile?.role === 'aprovador' || profile?.role === 'admin';
   const pendingFlaggedCount = useMemo(
-    () => handovers.filter((h) => h.approvalStatus === 'PENDENTE').length,
-    [handovers]
+    () => serverCounts?.pending ?? handovers.filter((h) => h.approvalStatus === 'PENDENTE').length,
+    [serverCounts, handovers]
   );
 
   if (!authReady) {
@@ -454,6 +636,9 @@ export default function App() {
 
   const handleDeleteRecord = async (record: HandoverRecord) => {
     await deleteHandoverRecord(record.id);
+    setOlderHandovers((prev) => prev.filter((item) => item.id !== record.id));
+    setSearchMatchedHandovers((prev) => prev.filter((item) => item.id !== record.id));
+    refreshServerCounts();
     showToast(`Passagem ${record.matricula} removida.`);
   };
 
@@ -655,6 +840,15 @@ export default function App() {
             <BaseBoardView
               currentUser={profile}
               handovers={handovers}
+              serverCounts={serverCounts}
+              hasMore={
+                serverCounts
+                  ? handovers.length < serverCounts.total && hasMoreHandovers
+                  : hasMoreHandovers
+              }
+              loadingMore={loadingMoreHandovers}
+              onLoadMore={() => void handleLoadMoreHandovers()}
+              onFirestoreSearchResults={handleMergeSearchResults}
               companies={companies}
               bases={bases}
               loading={loadingHandovers}
@@ -732,6 +926,14 @@ export default function App() {
             <ApprovalQueueView
               currentUser={profile}
               handovers={handovers}
+              serverCounts={serverCounts}
+              hasMore={
+                serverCounts
+                  ? handovers.length < serverCounts.total && hasMoreHandovers
+                  : hasMoreHandovers
+              }
+              loadingMore={loadingMoreHandovers}
+              onLoadMore={() => void handleLoadMoreHandovers()}
               onInspect={setInspectingRecord}
               onEdit={handleEditRecord}
               onDecisionDone={showToast}

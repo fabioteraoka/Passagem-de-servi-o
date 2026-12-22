@@ -3,12 +3,18 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  DocumentData,
+  documentId,
+  DocumentSnapshot,
+  getCountFromServer,
   getDoc,
   getDocs,
   limit,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   where,
@@ -216,21 +222,239 @@ export function normalizeHandoverRecord(
   };
 }
 
+export const HANDOVERS_PAGE_SIZE = 150;
+export const HANDOVERS_PENDING_LIMIT = 500;
+
+export interface HandoverServerCounts {
+  total: number;
+  pending: number;
+  approved: number;
+  rejected: number;
+}
+
+export function getHandoverCreatedAtMs(record: HandoverRecord): number {
+  const val = record.createdAt;
+  if (!val) return 0;
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string') {
+    const parsed = Date.parse(val);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  if (typeof val === 'object') {
+    const maybe = val as { toMillis?: () => number; seconds?: number; nanoseconds?: number };
+    if (typeof maybe.toMillis === 'function') {
+      return maybe.toMillis();
+    }
+    if (typeof maybe.seconds === 'number') {
+      return maybe.seconds * 1000 + Math.floor((maybe.nanoseconds || 0) / 1e6);
+    }
+  }
+  return 0;
+}
+
+export function sortHandoversByCreatedDesc(list: HandoverRecord[]): HandoverRecord[] {
+  return [...list].sort((a, b) => {
+    const msDiff = getHandoverCreatedAtMs(b) - getHandoverCreatedAtMs(a);
+    if (msDiff !== 0) return msDiff;
+    const dateDiff = (b.data || '').localeCompare(a.data || '');
+    if (dateDiff !== 0) return dateDiff;
+    return (b.id || '').localeCompare(a.id || '');
+  });
+}
+
+export function mergeHandoversUnique(groups: HandoverRecord[][]): HandoverRecord[] {
+  const map = new Map<string, HandoverRecord>();
+  for (const group of groups) {
+    for (const item of group) {
+      if (item?.id) {
+        map.set(item.id, item);
+      }
+    }
+  }
+  return sortHandoversByCreatedDesc(Array.from(map.values()));
+}
+
 export async function fetchAllHandovers(maxRows = 250): Promise<HandoverRecord[]> {
   const path = 'handovers';
   try {
     const q = query(
       collection(db, path),
       where('approvalStatus', 'in', ['PENDENTE', 'APROVADO', 'REJEITADO']),
+      orderBy('createdAt', 'desc'),
       limit(maxRows)
     );
     const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>))
-      .sort((a, b) => b.data.localeCompare(a.data));
+    return sortHandoversByCreatedDesc(
+      snap.docs.map((d) => normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>))
+    );
   } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'failed-precondition') {
+      try {
+        const fallbackQ = query(
+          collection(db, path),
+          where('approvalStatus', 'in', ['PENDENTE', 'APROVADO', 'REJEITADO']),
+          limit(maxRows)
+        );
+        const snap = await getDocs(fallbackQ);
+        return sortHandoversByCreatedDesc(
+          snap.docs.map((d) => normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>))
+        );
+      } catch (fallbackErr) {
+        handleFirestoreError(fallbackErr, OperationType.LIST, path);
+      }
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
+}
+
+export async function fetchHandoverCounts(): Promise<HandoverServerCounts> {
+  const col = collection(db, 'handovers');
+  const [totalSnap, pendingSnap, approvedSnap, rejectedSnap] = await Promise.all([
+    getCountFromServer(
+      query(col, where('approvalStatus', 'in', ['PENDENTE', 'APROVADO', 'REJEITADO']))
+    ),
+    getCountFromServer(query(col, where('approvalStatus', '==', 'PENDENTE'))),
+    getCountFromServer(query(col, where('approvalStatus', '==', 'APROVADO'))),
+    getCountFromServer(query(col, where('approvalStatus', '==', 'REJEITADO'))),
+  ]);
+  return {
+    total: totalSnap.data().count,
+    pending: pendingSnap.data().count,
+    approved: approvedSnap.data().count,
+    rejected: rejectedSnap.data().count,
+  };
+}
+
+export async function fetchHandoversPage(options: {
+  pageSize?: number;
+  cursor?: DocumentSnapshot<DocumentData> | null;
+  statusFilter?: 'TODOS' | ApprovalStatus;
+}): Promise<{
+  items: HandoverRecord[];
+  lastDoc: DocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+}> {
+  const path = 'handovers';
+  const pageSize = Math.max(1, Math.min(500, options.pageSize ?? HANDOVERS_PAGE_SIZE));
+  const statusConstraint =
+    options.statusFilter && options.statusFilter !== 'TODOS'
+      ? where('approvalStatus', '==', options.statusFilter)
+      : where('approvalStatus', 'in', ['PENDENTE', 'APROVADO', 'REJEITADO']);
+
+  try {
+    const baseConstraints = [
+      statusConstraint,
+      orderBy('createdAt', 'desc'),
+      orderBy(documentId(), 'desc'),
+    ];
+    const q = options.cursor
+      ? query(collection(db, path), ...baseConstraints, startAfter(options.cursor), limit(pageSize))
+      : query(collection(db, path), ...baseConstraints, limit(pageSize));
+    const snap = await getDocs(q);
+    const items = sortHandoversByCreatedDesc(
+      snap.docs.map((d) => normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>))
+    );
+    const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+    return {
+      items,
+      lastDoc,
+      hasMore: snap.docs.length === pageSize,
+    };
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'failed-precondition') {
+      const q = options.cursor
+        ? query(
+            collection(db, path),
+            statusConstraint,
+            orderBy('createdAt', 'desc'),
+            startAfter(options.cursor),
+            limit(pageSize)
+          )
+        : query(
+            collection(db, path),
+            statusConstraint,
+            orderBy('createdAt', 'desc'),
+            limit(pageSize)
+          );
+      const snap = await getDocs(q);
+      const items = sortHandoversByCreatedDesc(
+        snap.docs.map((d) => normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>))
+      );
+      const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+      return {
+        items,
+        lastDoc,
+        hasMore: snap.docs.length === pageSize,
+      };
+    }
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function searchHandoversInFirestore(rawTerm: string): Promise<HandoverRecord[]> {
+  const trimmed = (rawTerm || '').trim();
+  if (trimmed.length < 2) return [];
+
+  const upper = trimmed.toUpperCase();
+  const compactUpper = upper.replace(/\s+/g, '');
+  const variants = Array.from(new Set([trimmed, upper, compactUpper].filter(Boolean)));
+  const col = collection(db, 'handovers');
+  const statusIn = where('approvalStatus', 'in', ['PENDENTE', 'APROVADO', 'REJEITADO']);
+  const queries: ReturnType<typeof query>[] = [];
+
+  for (const v of variants) {
+    queries.push(query(col, statusIn, where('wo1', '==', v), limit(100)));
+    queries.push(query(col, statusIn, where('wo2', '==', v), limit(50)));
+    queries.push(query(col, statusIn, where('wo3', '==', v), limit(50)));
+    queries.push(query(col, statusIn, where('wo4', '==', v), limit(50)));
+    queries.push(query(col, statusIn, where('matricula', '==', v), limit(100)));
+    queries.push(query(col, statusIn, where('voo', '==', v), limit(50)));
+    queries.push(query(col, statusIn, where('releaseNum', '==', v), limit(50)));
+    queries.push(query(col, statusIn, where('packageId', '==', v), limit(100)));
+  }
+
+  // Prefix range queries (supports searching "VCP9567" to find "VCP9567/26", or "PR-" for prefix)
+  queries.push(
+    query(
+      col,
+      statusIn,
+      where('wo1', '>=', upper),
+      where('wo1', '<=', `${upper}\uf8ff`),
+      limit(100)
+    )
+  );
+  queries.push(
+    query(
+      col,
+      statusIn,
+      where('matricula', '>=', upper),
+      where('matricula', '<=', `${upper}\uf8ff`),
+      limit(100)
+    )
+  );
+  queries.push(
+    query(
+      col,
+      statusIn,
+      where('wo2', '>=', upper),
+      where('wo2', '<=', `${upper}\uf8ff`),
+      limit(50)
+    )
+  );
+
+  const settled = await Promise.allSettled(queries.map((q) => getDocs(q)));
+  const found: HandoverRecord[] = [];
+  for (const res of settled) {
+    if (res.status === 'fulfilled') {
+      for (const docSnap of res.value.docs) {
+        found.push(normalizeHandoverRecord(docSnap.id, docSnap.data() as Record<string, unknown>));
+      }
+    }
+  }
+
+  return mergeHandoversUnique([found]);
 }
 
 export async function fetchHandoversForIdempotencyCheck(

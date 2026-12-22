@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -6,6 +6,7 @@ import {
   Copy,
   Edit3,
   Eye,
+  Loader2,
   Plus,
   Search,
   Trash2,
@@ -20,6 +21,10 @@ import {
   UserProfile,
 } from '../types/handover';
 import {
+  HandoverServerCounts,
+  searchHandoversInFirestore,
+} from '../services/firestoreService';
+import {
   findOpenAircraftServices,
   formatElapsedSinceHandover,
   formatMinutesToDecimalHours,
@@ -30,6 +35,11 @@ import {
 interface BaseBoardViewProps {
   currentUser: UserProfile;
   handovers: HandoverRecord[];
+  serverCounts?: HandoverServerCounts | null;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
+  onFirestoreSearchResults?: (items: HandoverRecord[]) => void;
   companies: CompanyItem[];
   bases: BaseItem[];
   loading: boolean;
@@ -43,6 +53,11 @@ interface BaseBoardViewProps {
 export function BaseBoardView({
   currentUser,
   handovers,
+  serverCounts,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
+  onFirestoreSearchResults,
   companies,
   bases,
   loading,
@@ -58,6 +73,51 @@ export function BaseBoardView({
   const [stageFilter, setStageFilter] = useState<'TODOS' | 'ABERTOS' | ServiceStage>('TODOS');
   const [approvalFilter, setApprovalFilter] = useState<'TODOS' | ApprovalStatus>('TODOS');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [searchingServer, setSearchingServer] = useState(false);
+  const [serverSearchStatus, setServerSearchStatus] = useState<{
+    term: string;
+    found: number;
+    error?: string;
+  } | null>(null);
+
+  const runServerSearch = useCallback(
+    async (term: string) => {
+      const clean = term.trim();
+      if (clean.length < 2) {
+        setServerSearchStatus(null);
+        return;
+      }
+      setSearchingServer(true);
+      try {
+        const results = await searchHandoversInFirestore(clean);
+        if (onFirestoreSearchResults && results.length > 0) {
+          onFirestoreSearchResults(results);
+        }
+        setServerSearchStatus({ term: clean, found: results.length });
+      } catch {
+        setServerSearchStatus({
+          term: clean,
+          found: 0,
+          error: 'Não foi possível consultar o servidor agora.',
+        });
+      } finally {
+        setSearchingServer(false);
+      }
+    },
+    [onFirestoreSearchResults]
+  );
+
+  useEffect(() => {
+    const clean = searchTerm.trim();
+    if (clean.length < 3) {
+      if (clean.length === 0) setServerSearchStatus(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void runServerSearch(clean);
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm, runServerSearch]);
 
   const uniqueBases = useMemo(() => {
     const set = new Set([
@@ -82,6 +142,7 @@ export function BaseBoardView({
       }
       if (approvalFilter !== 'TODOS' && h.approvalStatus !== approvalFilter) return false;
       if (q) {
+        const qCompact = q.replace(/\s+/g, '');
         const hay = [
           h.matricula,
           h.voo,
@@ -89,7 +150,12 @@ export function BaseBoardView({
           h.base,
           h.wo1,
           h.wo2,
+          h.wo3,
+          h.wo4,
           h.releaseNum,
+          h.packageId || '',
+          h.idempotencyKey || '',
+          h.origemRegistro || '',
           h.whereStopped,
           h.nextResponsibleName,
           ...h.teamNames,
@@ -97,7 +163,8 @@ export function BaseBoardView({
         ]
           .join(' ')
           .toLowerCase();
-        if (!hay.includes(q)) return false;
+        const hayCompact = hay.replace(/\s+/g, '');
+        if (!hay.includes(q) && !hayCompact.includes(qCompact)) return false;
       }
       return true;
     });
@@ -106,9 +173,11 @@ export function BaseBoardView({
   const openServices = useMemo(() => findOpenAircraftServices(handovers), [handovers]);
 
   const pendingApprovalCount = useMemo(
-    () => handovers.filter((h) => h.approvalStatus === 'PENDENTE').length,
-    [handovers]
+    () => serverCounts?.pending ?? handovers.filter((h) => h.approvalStatus === 'PENDENTE').length,
+    [serverCounts, handovers]
   );
+
+  const totalRegisteredCount = serverCounts?.total ?? handovers.length;
 
   const flaggedCount = useMemo(
     () => handovers.filter((h) => h.auditFlagsCount > 0 && h.approvalStatus === 'PENDENTE').length,
@@ -144,9 +213,13 @@ export function BaseBoardView({
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="text-xs text-slate-500 font-medium">Passagens Registradas</div>
           <div className="text-2xl font-bold text-slate-900 tabular-nums mt-1">
-            {handovers.length}
+            {totalRegisteredCount}
           </div>
-          <div className="text-xs text-slate-500 mt-1">Base operacional compartilhada</div>
+          <div className="text-xs text-slate-500 mt-1">
+            {handovers.length < totalRegisteredCount
+              ? `${handovers.length} carregada(s) no navegador`
+              : 'Base operacional compartilhada'}
+          </div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-4">
           <div className="text-xs text-slate-500 font-medium">Serviços em Continuação</div>
@@ -264,15 +337,36 @@ export function BaseBoardView({
       {/* Search & Filter Toolbar */}
       <section className="bg-white border border-slate-200 rounded-xl p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center gap-3">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Buscar por matrícula, voo, WO, release, mecânico ou Cód. IMP..."
-              className="w-full min-h-[44px] pl-10 pr-4 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
-            />
+          <div className="relative flex-1 flex gap-2">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void runServerSearch(searchTerm);
+                  }
+                }}
+                placeholder="Buscar por matrícula, OS (ex.: VCP9567/26), voo, release, pacote ou mecânico..."
+                className="w-full min-h-[44px] pl-10 pr-4 py-2 text-sm border border-slate-300 rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-[#0F4C81]"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => void runServerSearch(searchTerm)}
+              disabled={searchingServer || searchTerm.trim().length < 2}
+              className="min-h-[44px] px-3.5 py-2 text-xs font-semibold text-white bg-[#0F4C81] hover:bg-[#0c3c66] disabled:opacity-50 rounded-lg whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer"
+            >
+              {searchingServer ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Search className="w-3.5 h-3.5" />
+              )}
+              <span>Buscar</span>
+            </button>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 lg:w-auto">
             <select
@@ -331,6 +425,26 @@ export function BaseBoardView({
             </select>
           </div>
         </div>
+
+        {serverSearchStatus && (
+          <div className="text-xs text-slate-600 flex flex-wrap items-center justify-between gap-2 px-1">
+            <span>
+              {serverSearchStatus.error
+                ? serverSearchStatus.error
+                : `Busca no Firestore por "${serverSearchStatus.term}": ${serverSearchStatus.found} registro(s) localizado(s) no servidor.`}
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchTerm('');
+                setServerSearchStatus(null);
+              }}
+              className="text-[#0F4C81] font-semibold hover:underline cursor-pointer"
+            >
+              Limpar busca
+            </button>
+          </div>
+        )}
 
         {/* Loading / Empty / Populated states */}
         {loading ? (
@@ -587,6 +701,30 @@ export function BaseBoardView({
                   </div>
                 </div>
               ))}
+            </div>
+
+            {/* Pagination Footer */}
+            <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-slate-600">
+              <span>
+                Exibindo <strong className="font-mono text-slate-900">{filtered.length}</strong>{' '}
+                registro(s) filtrado(s) ·{' '}
+                <strong className="font-mono text-slate-900">{handovers.length}</strong> de{' '}
+                <strong className="font-mono text-slate-900">{totalRegisteredCount}</strong>{' '}
+                carregado(s) do Firestore
+              </span>
+              {hasMore && onLoadMore && (
+                <button
+                  type="button"
+                  onClick={onLoadMore}
+                  disabled={loadingMore}
+                  className="min-h-[40px] px-4 py-2 text-xs font-semibold text-[#0F4C81] bg-sky-50 border border-sky-200 hover:bg-sky-100 disabled:opacity-60 rounded-lg inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>
+                    {loadingMore ? 'Carregando mais...' : 'Carregar mais passagens'}
+                  </span>
+                </button>
+              )}
             </div>
           </>
         )}
