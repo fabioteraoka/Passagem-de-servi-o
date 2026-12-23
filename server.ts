@@ -75,15 +75,21 @@ async function startServer() {
     }
 
     const snapshot = await runServerDriveScan();
+    const rawError = snapshot.lastScanError
+      ? snapshot.lastScanError.replace(/\s+/g, ' ').trim()
+      : snapshot.invalidPackagesDetected > 0
+      ? `${snapshot.invalidPackagesDetected} pacote(s) invalido(s)`
+      : '';
+    const compactError = rawError.length > 160 ? `${rawError.slice(0, 157)}...` : rawError;
+
     res.json({
       ok: snapshot.lastScanStatus === 'OK',
-      mode: 'SERVER_SCAN_ONLY',
-      firestoreWriteMode: 'REQUIRES_PCP_LOGIN',
-      message:
-        snapshot.lastScanStatus === 'OK'
-          ? 'Pasta do Google Drive verificada. Gravação no Firestore ocorre quando um PCP/Admin logado confirma ou aciona "Ler Drive agora".'
-          : snapshot.lastScanError,
-      scan: snapshot,
+      scannedAt: snapshot.lastScanAtIso,
+      status: snapshot.lastScanStatus,
+      totalFiles: snapshot.totalFilesInFolder,
+      validPackages: snapshot.validPackagesDetected,
+      invalidPackages: snapshot.invalidPackagesDetected,
+      error: compactError,
     });
   });
 

@@ -68,6 +68,10 @@ import {
   extractPackageKeysForCumulativeCheck,
   validateAndPrepareQualiArchivePackage,
 } from '../utils/qualiArchiveParser';
+import {
+  isVisibleInPublicConsult,
+  sortPublicSummariesDesc,
+} from '../utils/publicSummaryParser';
 
 function generateDocId(prefix: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -534,6 +538,19 @@ export async function fetchActiveBasesPublic(): Promise<BaseItem[]> {
   }
 }
 
+export const PUBLIC_SUMMARIES_PAGE_SIZE = 100;
+export const PUBLIC_SUMMARIES_PENDING_LIMIT = 300;
+
+export interface PublicSummaryServerCounts {
+  total: number;
+  pending: number;
+  approved: number;
+}
+
+function mapPublicSummaryDoc(id: string, data: Record<string, unknown>): PublicHandoverSummary {
+  return { ...(data as Omit<PublicHandoverSummary, 'id'>), id };
+}
+
 export async function fetchPublicHandoverSummaries(
   maxRows = 300
 ): Promise<PublicHandoverSummary[]> {
@@ -542,19 +559,225 @@ export async function fetchPublicHandoverSummaries(
     const q = query(
       collection(db, path),
       where('approvalStatus', 'in', ['PENDENTE', 'APROVADO']),
+      orderBy('data', 'desc'),
       limit(maxRows)
     );
     const snap = await getDocs(q);
-    return snap.docs
-      .map((d) => ({ ...(d.data() as Omit<PublicHandoverSummary, 'id'>), id: d.id }))
-      .sort((a, b) => {
-        const byDate = b.data.localeCompare(a.data);
-        if (byDate !== 0) return byDate;
-        return b.entradaReal.localeCompare(a.entradaReal);
-      });
+    return sortPublicSummariesDesc(
+      snap.docs
+        .map((d) => mapPublicSummaryDoc(d.id, d.data() as Record<string, unknown>))
+        .filter(isVisibleInPublicConsult)
+    );
   } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'failed-precondition') {
+      const fallbackQ = query(
+        collection(db, path),
+        where('approvalStatus', 'in', ['PENDENTE', 'APROVADO']),
+        limit(maxRows)
+      );
+      const snap = await getDocs(fallbackQ);
+      return sortPublicSummariesDesc(
+        snap.docs
+          .map((d) => mapPublicSummaryDoc(d.id, d.data() as Record<string, unknown>))
+          .filter(isVisibleInPublicConsult)
+      );
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
+}
+
+export async function fetchPublicSummaryCounts(
+  baseFilter?: string
+): Promise<PublicSummaryServerCounts> {
+  const col = collection(db, 'publicHandoverSummaries');
+  const cleanBase = baseFilter && baseFilter !== 'TODAS' ? baseFilter.trim().toUpperCase() : '';
+  const baseCond = cleanBase ? [where('base', '==', cleanBase)] : [];
+
+  const [totalSnap, pendingSnap, approvedSnap] = await Promise.all([
+    getCountFromServer(
+      query(col, where('approvalStatus', 'in', ['PENDENTE', 'APROVADO']), ...baseCond)
+    ),
+    getCountFromServer(query(col, where('approvalStatus', '==', 'PENDENTE'), ...baseCond)),
+    getCountFromServer(query(col, where('approvalStatus', '==', 'APROVADO'), ...baseCond)),
+  ]);
+
+  return {
+    total: totalSnap.data().count,
+    pending: pendingSnap.data().count,
+    approved: approvedSnap.data().count,
+  };
+}
+
+export async function fetchPublicPendingSummaries(
+  baseFilter?: string,
+  maxRows = PUBLIC_SUMMARIES_PENDING_LIMIT
+): Promise<PublicHandoverSummary[]> {
+  const path = 'publicHandoverSummaries';
+  const col = collection(db, path);
+  const cleanBase = baseFilter && baseFilter !== 'TODAS' ? baseFilter.trim().toUpperCase() : '';
+  const constraints = [
+    where('approvalStatus', '==', 'PENDENTE'),
+    ...(cleanBase ? [where('base', '==', cleanBase)] : []),
+  ];
+
+  try {
+    const q = query(col, ...constraints, orderBy('data', 'desc'), limit(maxRows));
+    const snap = await getDocs(q);
+    return sortPublicSummariesDesc(
+      snap.docs
+        .map((d) => mapPublicSummaryDoc(d.id, d.data() as Record<string, unknown>))
+        .filter((item) => item.approvalStatus === 'PENDENTE')
+    );
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'failed-precondition') {
+      const snap = await getDocs(query(col, ...constraints, limit(maxRows)));
+      return sortPublicSummariesDesc(
+        snap.docs
+          .map((d) => mapPublicSummaryDoc(d.id, d.data() as Record<string, unknown>))
+          .filter((item) => item.approvalStatus === 'PENDENTE')
+      );
+    }
+    throw error;
+  }
+}
+
+export async function fetchPublicHandoverSummariesPage(options: {
+  pageSize?: number;
+  cursor?: DocumentSnapshot<DocumentData> | null;
+  baseFilter?: string;
+  dateFrom?: string;
+  dateTo?: string;
+}): Promise<{
+  items: PublicHandoverSummary[];
+  lastDoc: DocumentSnapshot<DocumentData> | null;
+  hasMore: boolean;
+}> {
+  const path = 'publicHandoverSummaries';
+  const col = collection(db, path);
+  const pageSize = Math.max(1, Math.min(300, options.pageSize ?? PUBLIC_SUMMARIES_PAGE_SIZE));
+  const cleanBase =
+    options.baseFilter && options.baseFilter !== 'TODAS'
+      ? options.baseFilter.trim().toUpperCase()
+      : '';
+  const cleanFrom = (options.dateFrom || '').trim();
+  const cleanTo = (options.dateTo || '').trim();
+
+  const statusCond = where('approvalStatus', 'in', ['PENDENTE', 'APROVADO']);
+  const filterConds = [
+    statusCond,
+    ...(cleanBase ? [where('base', '==', cleanBase)] : []),
+    ...(cleanFrom ? [where('data', '>=', cleanFrom)] : []),
+    ...(cleanTo ? [where('data', '<=', cleanTo)] : []),
+  ];
+
+  const runPaged = async (constraints: Parameters<typeof query>[1][]) => {
+    const q = options.cursor
+      ? query(col, ...constraints, startAfter(options.cursor), limit(pageSize))
+      : query(col, ...constraints, limit(pageSize));
+    const snap = await getDocs(q);
+    const items = sortPublicSummariesDesc(
+      snap.docs
+        .map((d) => mapPublicSummaryDoc(d.id, d.data() as Record<string, unknown>))
+        .filter(isVisibleInPublicConsult)
+    );
+    const lastDoc = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+    return {
+      items,
+      lastDoc,
+      hasMore: snap.docs.length === pageSize,
+    };
+  };
+
+  try {
+    return await runPaged([
+      ...filterConds,
+      orderBy('data', 'desc'),
+      orderBy(documentId(), 'desc'),
+    ]);
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'failed-precondition') {
+      try {
+        return await runPaged([...filterConds, orderBy('data', 'desc')]);
+      } catch (innerErr) {
+        const innerCode = (innerErr as { code?: string })?.code;
+        if (innerCode === 'failed-precondition') {
+          const baseOnly = [statusCond, ...(cleanBase ? [where('base', '==', cleanBase)] : [])];
+          const fallbackSnap = await getDocs(
+            query(col, ...baseOnly, limit(Math.max(pageSize, 200)))
+          );
+          const items = sortPublicSummariesDesc(
+            fallbackSnap.docs
+              .map((d) => mapPublicSummaryDoc(d.id, d.data() as Record<string, unknown>))
+              .filter(isVisibleInPublicConsult)
+              .filter((s) => (!cleanFrom || s.data >= cleanFrom) && (!cleanTo || s.data <= cleanTo))
+          );
+          return {
+            items,
+            lastDoc: null,
+            hasMore: false,
+          };
+        }
+        handleFirestoreError(innerErr, OperationType.LIST, path);
+      }
+    }
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function searchPublicSummariesInFirestore(
+  rawTerm: string,
+  options?: { baseFilter?: string }
+): Promise<PublicHandoverSummary[]> {
+  const trimmed = (rawTerm || '').trim();
+  if (trimmed.length < 2) return [];
+
+  const upper = trimmed.toUpperCase();
+  const compactUpper = upper.replace(/\s+/g, '');
+  const variants = Array.from(new Set([trimmed, upper, compactUpper].filter(Boolean)));
+  const col = collection(db, 'publicHandoverSummaries');
+  const statusIn = where('approvalStatus', 'in', ['PENDENTE', 'APROVADO']);
+  const cleanBase =
+    options?.baseFilter && options.baseFilter !== 'TODAS'
+      ? options.baseFilter.trim().toUpperCase()
+      : '';
+  const baseCond = cleanBase ? [where('base', '==', cleanBase)] : [];
+
+  const queries: ReturnType<typeof query>[] = [];
+  for (const v of variants) {
+    queries.push(query(col, statusIn, ...baseCond, where('matricula', '==', v), limit(100)));
+    queries.push(query(col, statusIn, ...baseCond, where('voo', '==', v), limit(50)));
+    queries.push(query(col, statusIn, ...baseCond, where('empresa', '==', v), limit(50)));
+    if (!cleanBase) {
+      queries.push(query(col, statusIn, where('base', '==', v), limit(100)));
+    }
+  }
+
+  queries.push(
+    query(
+      col,
+      statusIn,
+      ...baseCond,
+      where('matricula', '>=', upper),
+      where('matricula', '<=', `${upper}\uf8ff`),
+      limit(100)
+    )
+  );
+
+  const settled = await Promise.allSettled(queries.map((q) => getDocs(q)));
+  const byId = new Map<string, PublicHandoverSummary>();
+  for (const res of settled) {
+    if (res.status !== 'fulfilled') continue;
+    for (const docSnap of res.value.docs) {
+      const item = mapPublicSummaryDoc(docSnap.id, docSnap.data() as Record<string, unknown>);
+      if (isVisibleInPublicConsult(item) && !byId.has(item.id)) {
+        byId.set(item.id, item);
+      }
+    }
+  }
+  return sortPublicSummariesDesc(Array.from(byId.values()));
 }
 
 export async function seedDefaultCatalogsIfAdmin(adminUid: string): Promise<void> {
