@@ -461,10 +461,121 @@ export async function searchHandoversInFirestore(rawTerm: string): Promise<Hando
   return mergeHandoversUnique([found]);
 }
 
+export interface QualiArchiveDedupeQueryCache {
+  datesLoaded: Set<string>;
+  keysChecked: Set<string>;
+  recordsById: Map<string, HandoverRecord>;
+}
+
+export function createQualiArchiveDedupeCache(): QualiArchiveDedupeQueryCache {
+  return {
+    datesLoaded: new Set<string>(),
+    keysChecked: new Set<string>(),
+    recordsById: new Map<string, HandoverRecord>(),
+  };
+}
+
 export async function fetchHandoversForIdempotencyCheck(
-  maxRows = 2000
+  maxRows = 400
 ): Promise<HandoverRecord[]> {
   return fetchAllHandovers(maxRows);
+}
+
+export async function fetchTargetedHandoversForQualiArchivePackage(params: {
+  packageId: string;
+  candidateDates: string[];
+  candidateKeys: string[];
+  cache?: QualiArchiveDedupeQueryCache;
+}): Promise<HandoverRecord[]> {
+  const path = 'handovers';
+  const col = collection(db, path);
+  const statusIn = where('approvalStatus', 'in', ['PENDENTE', 'APROVADO', 'REJEITADO']);
+  const cache = params.cache ?? createQualiArchiveDedupeCache();
+
+  const mergeDocs = (docs: Iterable<DocumentSnapshot<DocumentData>>) => {
+    for (const d of docs) {
+      const data = d.data() as Record<string, unknown> | undefined;
+      if (data) {
+        cache.recordsById.set(d.id, normalizeHandoverRecord(d.id, data));
+      }
+    }
+  };
+
+  try {
+    // 1) Check packageId first (1 bounded query). If already imported and non-rejected, skip date/key scans.
+    const cleanPkgId = params.packageId.trim();
+    if (cleanPkgId) {
+      const pkgSnap = await getDocs(
+        query(col, statusIn, where('packageId', '==', cleanPkgId), limit(100))
+      );
+      mergeDocs(pkgSnap.docs);
+
+      const alreadyImportedInDb = Array.from(cache.recordsById.values()).some(
+        (h) =>
+          h.origemRegistro === 'QUALIARCHIVE' &&
+          (h.packageId || '').trim() === cleanPkgId &&
+          h.approvalStatus !== 'REJEITADO'
+      );
+      if (alreadyImportedInDb) {
+        return Array.from(cache.recordsById.values());
+      }
+    }
+
+    // 2) Query only the distinct dates present in the package (covers OS+data+matricula & shift overlap audit)
+    const pendingDates = Array.from(
+      new Set(params.candidateDates.map((d) => d.trim()).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))
+    ).filter((d) => !cache.datesLoaded.has(d));
+
+    if (pendingDates.length > 20) {
+      return await fetchHandoversForIdempotencyCheck(400);
+    }
+
+    if (pendingDates.length > 0) {
+      const dateSnaps = await Promise.all(
+        pendingDates.map((d) =>
+          getDocs(query(col, statusIn, where('data', '==', d), limit(200)))
+        )
+      );
+      pendingDates.forEach((d, idx) => {
+        cache.datesLoaded.add(d);
+        mergeDocs(dateSnaps[idx].docs);
+      });
+    }
+
+    // 3) Check only idempotencyKeys not already matched in the date-scoped pool (catches edited dates)
+    const loadedKeys = new Set(
+      Array.from(cache.recordsById.values())
+        .map((r) => (r.idempotencyKey || '').trim())
+        .filter(Boolean)
+    );
+    const remainingKeys = Array.from(
+      new Set(params.candidateKeys.map((k) => k.trim()).filter(Boolean))
+    ).filter((k) => !loadedKeys.has(k) && !cache.keysChecked.has(k));
+
+    if (remainingKeys.length > 40) {
+      return await fetchHandoversForIdempotencyCheck(400);
+    }
+
+    if (remainingKeys.length > 0) {
+      const keySnaps = await Promise.all(
+        remainingKeys.map((k) =>
+          getDocs(query(col, statusIn, where('idempotencyKey', '==', k), limit(1)))
+        )
+      );
+      remainingKeys.forEach((k, idx) => {
+        cache.keysChecked.add(k);
+        mergeDocs(keySnaps[idx].docs);
+      });
+    }
+
+    return Array.from(cache.recordsById.values());
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'failed-precondition') {
+      return fetchHandoversForIdempotencyCheck(400);
+    }
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
 }
 
 export async function fetchCompanies(): Promise<CompanyItem[]> {
@@ -2161,6 +2272,7 @@ export async function importQualiArchiveHandovers(params: {
   mechanics: MechanicItem[];
   actor: UserProfile;
   existingPackageIds?: string[];
+  dedupeCache?: QualiArchiveDedupeQueryCache;
 }): Promise<
   | { ok: false; packageErrors: string[] }
   | { ok: true; receipt: QualiArchiveImportReceipt }
@@ -2173,14 +2285,54 @@ export async function importQualiArchiveHandovers(params: {
       FIELD_LIMITS.personNameMax
     ) || 'PCP';
 
-  const freshExisting = await fetchHandoversForIdempotencyCheck(2000);
-  const parsed = validateAndPrepareQualiArchivePackage(params.rawJson, {
-    existingHandovers: freshExisting,
+  // Phase 1: Zero-read local parse & structural validation before touching Firestore
+  const preParsed = validateAndPrepareQualiArchivePackage(params.rawJson, {
+    existingHandovers: [],
     bases: params.bases,
     companies: params.companies,
     mechanics: params.mechanics,
     existingPackageIds: params.existingPackageIds,
   });
+
+  if (!preParsed.isPackageValid) {
+    return {
+      ok: false,
+      packageErrors: preParsed.packageErrors,
+    };
+  }
+
+  const candidateItems = preParsed.items.filter(
+    (item) => item.classification === 'NOVO' || item.classification === 'INCERTO'
+  );
+
+  // If no candidate items can possibly be inserted (e.g. packageId already known or all structural errors), skip DB reads
+  let freshExisting: HandoverRecord[] = [];
+  if (candidateItems.length > 0) {
+    const candidateDates = candidateItems
+      .map((item) => item.draft.data || '')
+      .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.trim()));
+    const candidateKeys = candidateItems
+      .map((item) => item.idempotencyKey || '')
+      .filter((k) => Boolean(k.trim()));
+
+    freshExisting = await fetchTargetedHandoversForQualiArchivePackage({
+      packageId: preParsed.packageId,
+      candidateDates,
+      candidateKeys,
+      cache: params.dedupeCache,
+    });
+  }
+
+  const parsed =
+    candidateItems.length === 0
+      ? preParsed
+      : validateAndPrepareQualiArchivePackage(params.rawJson, {
+          existingHandovers: freshExisting,
+          bases: params.bases,
+          companies: params.companies,
+          mechanics: params.mechanics,
+          existingPackageIds: params.existingPackageIds,
+        });
 
   if (!parsed.isPackageValid) {
     return {
@@ -2325,23 +2477,23 @@ export async function importQualiArchiveHandovers(params: {
         // Non-fatal audit log write
       }
 
-      combinedPool.push(
-        normalizeHandoverRecord(handoverId, {
-          createdByUid: effectiveUid,
-          createdByName,
-          ...payload,
-          approvalStatus: 'PENDENTE',
-          approvedByUid: '',
-          approvedByName: '',
-          approvalNote: '',
-          approvedAtIso: '',
-          origemRegistro: 'QUALIARCHIVE',
-          packageId: cleanPackageId,
-          idempotencyKey: cleanIdempotencyKey,
-          originalText: cleanOriginalText,
-          ...(cleanUncertainties.length > 0 ? { importUncertainties: cleanUncertainties } : {}),
-        })
-      );
+      const createdRecord = normalizeHandoverRecord(handoverId, {
+        createdByUid: effectiveUid,
+        createdByName,
+        ...payload,
+        approvalStatus: 'PENDENTE',
+        approvedByUid: '',
+        approvedByName: '',
+        approvalNote: '',
+        approvedAtIso: '',
+        origemRegistro: 'QUALIARCHIVE',
+        packageId: cleanPackageId,
+        idempotencyKey: cleanIdempotencyKey,
+        originalText: cleanOriginalText,
+        ...(cleanUncertainties.length > 0 ? { importUncertainties: cleanUncertainties } : {}),
+      });
+      combinedPool.push(createdRecord);
+      params.dedupeCache?.recordsById.set(handoverId, createdRecord);
 
       createdCount += 1;
       if (cleanUncertainties.length > 0) {
@@ -2421,10 +2573,45 @@ function formatPackageTimestampLabel(maxCreatedAtMs: number, records: HandoverRe
 }
 
 export async function getLastQualiArchiveImportPreview(): Promise<QualiArchiveRollbackPreview | null> {
-  const all = await fetchHandoversForIdempotencyCheck(2000);
-  const qaRecords = all.filter(
-    (h) => h.origemRegistro === 'QUALIARCHIVE' && Boolean(h.packageId && h.packageId.trim())
-  );
+  const path = 'handovers';
+  const col = collection(db, path);
+  const statusIn = where('approvalStatus', 'in', ['PENDENTE', 'APROVADO', 'REJEITADO']);
+
+  let qaRecords: HandoverRecord[] = [];
+  try {
+    const recentQaSnap = await getDocs(
+      query(
+        col,
+        statusIn,
+        where('origemRegistro', '==', 'QUALIARCHIVE'),
+        orderBy('createdAt', 'desc'),
+        limit(60)
+      )
+    );
+    qaRecords = recentQaSnap.docs
+      .map((d) => normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>))
+      .filter((h) => Boolean(h.packageId && h.packageId.trim()));
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'failed-precondition') {
+      try {
+        const unorderedSnap = await getDocs(
+          query(col, statusIn, where('origemRegistro', '==', 'QUALIARCHIVE'), limit(150))
+        );
+        qaRecords = unorderedSnap.docs
+          .map((d) => normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>))
+          .filter((h) => Boolean(h.packageId && h.packageId.trim()));
+      } catch {
+        const fallback = await fetchHandoversForIdempotencyCheck(250);
+        qaRecords = fallback.filter(
+          (h) => h.origemRegistro === 'QUALIARCHIVE' && Boolean(h.packageId && h.packageId.trim())
+        );
+      }
+    } else {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  }
+
   if (qaRecords.length === 0) return null;
 
   const byPackage = new Map<string, { maxMs: number; records: HandoverRecord[] }>();
@@ -2453,6 +2640,25 @@ export async function getLastQualiArchiveImportPreview(): Promise<QualiArchiveRo
 
   if (!latestPkgId) return null;
 
+  // Fetch all records belonging strictly to latestPkgId so counts stay exact even if > 60 items
+  try {
+    const pkgSnap = await getDocs(
+      query(col, statusIn, where('packageId', '==', latestPkgId), limit(500))
+    );
+    const fullPkgRecords = pkgSnap.docs
+      .map((d) => normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>))
+      .filter((h) => h.origemRegistro === 'QUALIARCHIVE' && (h.packageId || '').trim() === latestPkgId);
+    if (fullPkgRecords.length > 0) {
+      latestRecords = fullPkgRecords;
+      latestMs = fullPkgRecords.reduce(
+        (acc, rec) => Math.max(acc, getFirestoreTimestampMillis(rec.createdAt)),
+        latestMs
+      );
+    }
+  } catch {
+    // Keep partial latestRecords if package query fails
+  }
+
   const pendingCount = latestRecords.filter((r) => r.approvalStatus === 'PENDENTE').length;
   const preservedNonPendingCount = latestRecords.length - pendingCount;
 
@@ -2480,10 +2686,28 @@ export async function deleteLastQualiArchiveImport(params: {
     throw new Error('packageId inválido para exclusão.');
   }
 
-  const all = await fetchHandoversForIdempotencyCheck(2000);
-  const packageRecords = all.filter(
-    (h) => h.origemRegistro === 'QUALIARCHIVE' && (h.packageId || '').trim() === targetPackageId
-  );
+  const path = 'handovers';
+  const col = collection(db, path);
+  const statusIn = where('approvalStatus', 'in', ['PENDENTE', 'APROVADO', 'REJEITADO']);
+  let packageRecords: HandoverRecord[] = [];
+  try {
+    const pkgSnap = await getDocs(
+      query(col, statusIn, where('packageId', '==', targetPackageId), limit(500))
+    );
+    packageRecords = pkgSnap.docs
+      .map((d) => normalizeHandoverRecord(d.id, d.data() as Record<string, unknown>))
+      .filter((h) => h.origemRegistro === 'QUALIARCHIVE' && (h.packageId || '').trim() === targetPackageId);
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'failed-precondition') {
+      const all = await fetchHandoversForIdempotencyCheck(400);
+      packageRecords = all.filter(
+        (h) => h.origemRegistro === 'QUALIARCHIVE' && (h.packageId || '').trim() === targetPackageId
+      );
+    } else {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  }
 
   const maxMs = packageRecords.reduce(
     (acc, rec) => Math.max(acc, getFirestoreTimestampMillis(rec.createdAt)),
@@ -2769,7 +2993,7 @@ export async function runQualiArchiveDriveSync(params: {
   const executedAtIso = new Date().toISOString();
 
   const currentState = await fetchQualiArchiveSyncState();
-  const existingPackageDocs = await fetchQualiArchivePackages(200);
+  const existingPackageDocs = await fetchQualiArchivePackages(50);
   const processedSet = new Set<string>(currentState.processedFileIds);
   for (const d of existingPackageDocs) {
     if (d.driveFileId && d.status !== 'ERRO') {
@@ -2969,7 +3193,8 @@ export async function runQualiArchiveDriveSync(params: {
     summary.packageResults.push(errRec);
   }
 
-  // Process each readable package using the exact same direct-import function
+  // Process each readable package using the exact same direct-import function + shared dedupe cache
+  const dedupeCache = createQualiArchiveDedupeCache();
   for (const pkg of toProcessQueue) {
     const result = await importQualiArchiveHandovers({
       rawJson: pkg.rawJson,
@@ -2977,6 +3202,7 @@ export async function runQualiArchiveDriveSync(params: {
       companies: params.companies,
       mechanics: params.mechanics,
       actor: params.actor,
+      dedupeCache,
     });
 
     if (!result.ok) {
