@@ -85,26 +85,45 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setProfile({ ...newProfile, email: user.email || '' });
       } else {
         const data = snap.data() as UserProfile;
-        // Also ensure private info email is synced
         let emailVal = user.email || '';
-        try {
-          const privSnap = await getDoc(doc(db, 'users', user.uid, 'private', 'info'));
-          if (privSnap.exists()) {
-            emailVal = (privSnap.data() as { email?: string }).email || emailVal;
-          } else if (user.email) {
-            await setDoc(doc(db, 'users', user.uid, 'private', 'info'), {
-              uid: user.uid,
-              email: user.email.slice(0, 200),
-              updatedAt: serverTimestamp(),
-            });
+        if (!emailVal) {
+          try {
+            const privSnap = await getDoc(doc(db, 'users', user.uid, 'private', 'info'));
+            if (privSnap.exists()) {
+              emailVal = (privSnap.data() as { email?: string }).email || '';
+            }
+          } catch {
+            // Non-fatal if private read fails
           }
-        } catch {
-          // Non-fatal if private read fails
         }
-        setProfile({ ...data, email: emailVal });
+        setProfile((prev) => {
+          if (
+            prev &&
+            prev.uid === data.uid &&
+            prev.displayName === data.displayName &&
+            prev.role === data.role &&
+            prev.codImp === data.codImp &&
+            prev.base === data.base &&
+            prev.active === data.active &&
+            prev.email === emailVal
+          ) {
+            return prev;
+          }
+          return { ...data, email: emailVal };
+        });
       }
     } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `${userPath} / ${privatePath}`);
+      const code =
+        typeof error === 'object' && error !== null && 'code' in error
+          ? String((error as { code?: unknown }).code || '')
+          : '';
+      const rawMsg = error instanceof Error ? error.message : String(error);
+      if (code === 'resource-exhausted' || /quota.*exceeded/i.test(rawMsg)) {
+        throw new Error(
+          'Cota diária gratuita de leituras do Firestore atingida. O limite reinicia à meia-noite (horário do Pacífico / ~05h BRT).'
+        );
+      }
+      handleFirestoreError(error, OperationType.GET, `${userPath} / ${privatePath}`);
     }
   }, []);
 
@@ -127,10 +146,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             (snap) => {
               if (!snap.exists()) return;
               const liveData = snap.data() as UserProfile;
-              setProfile((prev) => ({
-                ...liveData,
-                email: prev?.email || user.email || '',
-              }));
+              setProfile((prev) => {
+                const nextEmail = prev?.email || user.email || '';
+                if (
+                  prev &&
+                  prev.uid === liveData.uid &&
+                  prev.displayName === liveData.displayName &&
+                  prev.role === liveData.role &&
+                  prev.codImp === liveData.codImp &&
+                  prev.base === liveData.base &&
+                  prev.active === liveData.active &&
+                  prev.email === nextEmail
+                ) {
+                  return prev;
+                }
+                return {
+                  ...liveData,
+                  email: nextEmail,
+                };
+              });
             },
             () => {
               // Keep existing synced profile if snapshot listener fails transiently

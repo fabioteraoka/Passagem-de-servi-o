@@ -135,15 +135,19 @@ export default function App() {
     setBases(baseList);
   }, []);
 
+  const profileUid = profile?.uid || '';
+  const profileRole = profile?.role || '';
+  const profileActive = Boolean(profile?.active);
+
   useEffect(() => {
-    if (!authReady || !profile || !profile.active) return;
+    if (!authReady || !profileUid || !profileActive) return;
     let active = true;
 
     const init = async () => {
-      if (profile.role === 'admin' && !seededRef.current) {
+      if (profileRole === 'admin' && !seededRef.current) {
         seededRef.current = true;
         try {
-          await seedDefaultCatalogsIfAdmin(profile.uid);
+          await seedDefaultCatalogsIfAdmin(profileUid);
         } catch {
           // Non-fatal if already seeded
         }
@@ -157,12 +161,12 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [authReady, profile, loadCatalogs]);
+  }, [authReady, profileUid, profileRole, profileActive, loadCatalogs]);
 
   const loadPublicContext = useCallback(async () => {
     const [baseList, summaryList] = await Promise.all([
       fetchActiveBasesPublic(),
-      fetchPublicHandoverSummaries(300).catch(() => [] as PublicHandoverSummary[]),
+      fetchPublicHandoverSummaries(60).catch(() => [] as PublicHandoverSummary[]),
     ]);
     if (baseList.length > 0) {
       setBases(baseList);
@@ -171,9 +175,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!authReady || (firebaseUser && profile)) return;
+    if (!authReady || (firebaseUser && profileUid)) return;
     void loadPublicContext();
-  }, [authReady, firebaseUser, profile, loadPublicContext]);
+  }, [authReady, firebaseUser, profileUid, loadPublicContext]);
 
   const refreshServerCounts = useCallback(() => {
     if (countsTimerRef.current !== null) {
@@ -186,11 +190,11 @@ export default function App() {
         .catch(() => {
           // Non-fatal fallback to loaded count
         });
-    }, 250);
+    }, 500);
   }, []);
 
   useEffect(() => {
-    if (!authReady || !firebaseUser || !profile || !profile.active) {
+    if (!authReady || !firebaseUser || !profileUid || !profileActive) {
       setRecentHandovers([]);
       setPendingHandovers([]);
       setOlderHandovers([]);
@@ -233,7 +237,14 @@ export default function App() {
         refreshServerCounts();
         if (!syncedSummariesRef.current && list.length > 0) {
           syncedSummariesRef.current = true;
-          void syncMissingPublicSummaries(list);
+          try {
+            if (!window.sessionStorage.getItem('impacto_public_backfill_done')) {
+              window.sessionStorage.setItem('impacto_public_backfill_done', '1');
+              void syncMissingPublicSummaries(list);
+            }
+          } catch {
+            void syncMissingPublicSummaries(list);
+          }
         }
       },
       (error) => {
@@ -310,12 +321,6 @@ export default function App() {
       }
     );
 
-    void fetchHandoverCounts()
-      .then((counts) => setServerCounts(counts))
-      .catch(() => {
-        // Non-fatal
-      });
-
     return () => {
       if (countsTimerRef.current !== null) {
         window.clearTimeout(countsTimerRef.current);
@@ -326,7 +331,7 @@ export default function App() {
       if (unsubRecentFallback) unsubRecentFallback();
       if (unsubPendingFallback) unsubPendingFallback();
     };
-  }, [authReady, firebaseUser, profile, refreshServerCounts]);
+  }, [authReady, firebaseUser, profileUid, profileActive, refreshServerCounts]);
 
   const handovers = useMemo(
     () =>

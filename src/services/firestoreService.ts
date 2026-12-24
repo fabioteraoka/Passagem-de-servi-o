@@ -226,8 +226,8 @@ export function normalizeHandoverRecord(
   };
 }
 
-export const HANDOVERS_PAGE_SIZE = 150;
-export const HANDOVERS_PENDING_LIMIT = 500;
+export const HANDOVERS_PAGE_SIZE = 100;
+export const HANDOVERS_PENDING_LIMIT = 250;
 
 export interface HandoverServerCounts {
   total: number;
@@ -538,8 +538,8 @@ export async function fetchActiveBasesPublic(): Promise<BaseItem[]> {
   }
 }
 
-export const PUBLIC_SUMMARIES_PAGE_SIZE = 100;
-export const PUBLIC_SUMMARIES_PENDING_LIMIT = 300;
+export const PUBLIC_SUMMARIES_PAGE_SIZE = 50;
+export const PUBLIC_SUMMARIES_PENDING_LIMIT = 150;
 
 export interface PublicSummaryServerCounts {
   total: number;
@@ -1842,10 +1842,10 @@ export async function deleteHandoverRecord(handoverId: string): Promise<void> {
 }
 
 export async function syncMissingPublicSummaries(handovers: HandoverRecord[]): Promise<void> {
-  const candidates = handovers.filter((h) => h.approvalStatus !== 'REJEITADO').slice(0, 150);
+  const candidates = handovers.filter((h) => h.approvalStatus !== 'REJEITADO').slice(0, 40);
   if (candidates.length === 0) return;
   try {
-    const existing = await fetchPublicHandoverSummaries(300);
+    const existing = await fetchPublicHandoverSummaries(80);
     const existingIds = new Set(existing.map((s) => s.handoverId));
     const missing = candidates.filter((h) => !existingIds.has(h.id));
     if (missing.length === 0) return;
